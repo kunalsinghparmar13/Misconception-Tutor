@@ -1,0 +1,31 @@
+{
+  "base_model": "unsloth/Qwen3.5-4B",
+  "thinking_mode": "auto",
+  "lora_r": 32,
+  "lora_alpha": 32,
+  "max_seq": 2048,
+  "epochs": 1,
+  "learning_rate": 0.0001,
+  "train_rows": 3621,
+  "mix": {
+    "humo_coach": 2304,
+    "replay_v2_v4": 900,
+    "humo_reviewer": 417
+  },
+  "train_loss": 0.3652,
+  "init_adapter": "/kaggle/input/datasets/kunalsinghparmar13/qwen35-4b-lora-v4-adapter",
+  "accuracy_before": {
+    "folio_test": 0.773,
+    "openr1_math_test": 0.739,
+    "proofwriter_test": 0.737,
+    "overall": 0.75
+  },
+  "accuracy_after": {
+    "folio_test": 0.591,
+    "openr1_math_test": 0.696,
+    "proofwriter_test": 0.632,
+    "overall": 0.641
+  },
+  "serve_with": "enable_thinking=True for questions trained with reasoning traces, False for plain answers",
+  "finished_utc": "2026-12-01T10:16:26.089922+00:00"
+}
