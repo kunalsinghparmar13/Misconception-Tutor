@@ -191,13 +191,21 @@ class ModelClient:
                     info = res.json()
                 except ValueError:
                     pass
-                return {
+                loaded = info.get("model_loaded", True) is not False
+                result = {
                     "configured": True,
-                    "reachable": True,
+                    # The server answers while it is still loading the weights; only a loaded model can reply.
+                    "reachable": loaded,
                     "mode": mode,
                     "model": info.get("model") or self.model_name,
-                    "modelLoaded": info.get("model_loaded", True),
+                    "modelLoaded": loaded,
+                    # Where it runs and whether the LoRA is attached (model_server.py /health); absent on older servers.
+                    "runtime": {k: info[k] for k in ("device", "gpu", "gpu_memory_gb", "fine_tuned", "lora_layers", "adapter")
+                                if k in info},
                 }
+                if not loaded:
+                    result.update(state="starting", error=info.get("error") or SLEEP_MESSAGES["starting"])
+                return result
             last = f"HTTP {res.status_code} from {path}"
         return {
             "configured": True,

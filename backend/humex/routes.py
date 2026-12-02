@@ -125,5 +125,7 @@ def health():
         "configured": bool(status.get("configured")),
         "reachable": bool(status.get("reachable")),
         "model": status.get("model"),
+        "state": status.get("state"),
+        "runtime": status.get("runtime"),
         "dedicated_model": settings.dedicated_model,
     })

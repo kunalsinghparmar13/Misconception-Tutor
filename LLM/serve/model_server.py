@@ -92,6 +92,32 @@ def load_model() -> None:
             _state["loading"] = False
 
 
+def _model_info(backend: Any) -> Dict[str, Any]:
+    """Where the model runs and whether the fine-tuned LoRA is attached (cheap; safe to call on every /health)."""
+    info: Dict[str, Any] = {"adapter": None, "fine_tuned": False, "lora_layers": 0, "device": None,
+                            "gpu": None, "gpu_memory_gb": None}
+    model = getattr(backend, "model", None)
+    if model is None:
+        return info
+    info["adapter"] = Path(str(getattr(backend, "path", ""))).name or None
+    try:
+        cached = _state.get("lora_layers")
+        if cached is None:
+            cached = sum(1 for name, _ in model.named_modules() if name.endswith("lora_A"))
+            _state["lora_layers"] = cached
+        info["lora_layers"] = cached
+        info["fine_tuned"] = cached > 0
+        info["device"] = str(next(model.parameters()).device)
+        import torch
+
+        if torch.cuda.is_available():
+            info["gpu"] = torch.cuda.get_device_name(0)
+            info["gpu_memory_gb"] = round(torch.cuda.memory_allocated(0) / 1024 ** 3, 2)
+    except Exception as exc:  # noqa: BLE001 - health must never fail
+        info["info_error"] = f"{type(exc).__name__}: {exc}"
+    return info
+
+
 def _authorized() -> bool:
     token = os.getenv("MODEL_SERVER_TOKEN", "").strip()
     if not token:
@@ -135,6 +161,7 @@ def health():
         "model": model_name(),
         "backend": getattr(backend, "name", None),
         "error": error,
+        **_model_info(backend),
     })
 
 
@@ -210,7 +237,11 @@ def main() -> None:
     port = int(os.getenv("PORT", "8001"))
     print("Loading the fine-tuned model (this can take a few minutes)...", flush=True)
     load_model()
-    print(f"Model ready. Serving on 0.0.0.0:{port}", flush=True)
+    info = _model_info(_state["backend"])
+    print(f"Model ready on {info['device']} ({info['gpu'] or 'no GPU'}), adapter={info['adapter']}, "
+          f"LoRA layers={info['lora_layers']}. Serving on 0.0.0.0:{port}", flush=True)
+    if str(info["device"]).startswith("cpu"):
+        print("WARNING: the model is on the CPU. Answers will be very slow; check that torch can see the GPU.", flush=True)
     app.run(host="0.0.0.0", port=port, threaded=True)
 
 

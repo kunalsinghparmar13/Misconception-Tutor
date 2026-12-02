@@ -777,6 +777,16 @@
       const isOnline = s.status === 'online';
       const state = (isOnline && (s.llmLoaded || s.modelState === 'ready' || s.liveAiEnabled)) ? 'ready' : (s.modelState || 'offline');
       setPill(state, state === 'ready' ? String(s.model || 'Sikora Cognitive Math Engine').split(' - ')[0] : (agents.error || s.llmError || ''));
+      // Model server reports where it runs: say "GPU" (or warn about CPU) and keep the details in the tooltip.
+      const rt = agents.runtime || {};
+      if (state === 'ready' && rt.device) {
+        const onGpu = String(rt.device).startsWith('cuda');
+        modelStatus.textContent = `${PILL_TEXT.ready} · ${onGpu ? 'GPU' : 'CPU (slow)'}`;
+        if (modelPill) {
+          modelPill.title = [s.model, rt.fine_tuned ? `fine-tuned (${rt.adapter || 'LoRA'}, ${rt.lora_layers} LoRA layers)` : 'base model only, no fine-tune',
+            rt.gpu ? `${rt.gpu}, ${rt.gpu_memory_gb} GB in use` : rt.device].filter(Boolean).join(' · ');
+        }
+      }
       lastModelState = state;
     } catch (e) {
       modelStatus.textContent = 'Server unreachable';

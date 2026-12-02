@@ -207,6 +207,13 @@ async function send(text) {
   speak(reply);
 }
 document.querySelector('form').onsubmit = event => { event.preventDefault(); warmUp(); send(field.value); };
+// Enter sends, Shift+Enter adds a new line (same as the main tutor).
+field.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    document.querySelector('form').requestSubmit();
+  }
+});
 document.querySelectorAll('[data-start]').forEach(button => button.onclick = () => { warmUp(); send(button.dataset.start); });
 el('sound').disabled = !synth;
 el('sound').onclick = () => { voice = !voice; if (!voice) silence(); update(); };

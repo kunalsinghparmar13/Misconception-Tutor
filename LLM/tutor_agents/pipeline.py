@@ -127,6 +127,7 @@ class TutorPipeline:
             "model": health.get("model") or self.client.model_name,
             "error": health.get("error"),
             "state": health.get("state"),
+            "runtime": health.get("runtime"),
             "agents": AGENT_ORDER,
         }
 
