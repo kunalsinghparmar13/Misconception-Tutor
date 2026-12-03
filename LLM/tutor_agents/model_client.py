@@ -174,8 +174,9 @@ class ModelClient:
                 res = requests.get(f"{self.url}{path}", headers=headers, timeout=8)
             except Exception as exc:  # noqa: BLE001 - report any network failure
                 last = "no response"
-                log.warning("model health probe %s failed: %s", path, exc)
-                continue
+                log.warning("model health probe %s failed: %s", path, type(exc).__name__)
+                # Host down or unreachable: the other paths are on the same host, so stop instead of waiting 4x.
+                break
             state = _sleep_state(res)
             if state:  # on-demand server (AWS): asleep or still starting, not broken
                 return {

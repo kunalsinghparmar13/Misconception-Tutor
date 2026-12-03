@@ -1,0 +1,100 @@
+{"id": "gp-001", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(3, 13, 2)))\n```", "answer": "35"}
+{"id": "gp-002", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(1, 9, 3)))\n```", "answer": "12"}
+{"id": "gp-003", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(3, 6, 2)))\n```", "answer": "8"}
+{"id": "gp-004", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(3, 13, 1)))\n```", "answer": "75"}
+{"id": "gp-005", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(4, 11, 1)))\n```", "answer": "49"}
+{"id": "gp-006", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(1, 13, 3)))\n```", "answer": "22"}
+{"id": "gp-007", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(4, 14, 1)))\n```", "answer": "85"}
+{"id": "gp-008", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(3, 11, 2)))\n```", "answer": "24"}
+{"id": "gp-009", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(1, 12, 2)))\n```", "answer": "36"}
+{"id": "gp-010", "subject": "python", "kind": "p_range_sum", "question": "What does this Python code print?\n```python\nprint(sum(range(5, 6, 3)))\n```", "answer": "5"}
+{"id": "gp-011", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'misconception'\nprint(s[2:7:2])\n```", "answer": "soc"}
+{"id": "gp-012", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'dictionary'\nprint(s[3:6:1])\n```", "answer": "tio"}
+{"id": "gp-013", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'misconception'\nprint(s[0:4:2])\n```", "answer": "ms"}
+{"id": "gp-014", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'tutorial'\nprint(s[0:5:1])\n```", "answer": "tutor"}
+{"id": "gp-015", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'misconception'\nprint(s[0:6:1])\n```", "answer": "miscon"}
+{"id": "gp-016", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'misconception'\nprint(s[1:7:1])\n```", "answer": "isconc"}
+{"id": "gp-017", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'tutorial'\nprint(s[2:5:2])\n```", "answer": "tr"}
+{"id": "gp-018", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'tutorial'\nprint(s[2:7:1])\n```", "answer": "toria"}
+{"id": "gp-019", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'tutorial'\nprint(s[0:8:1])\n```", "answer": "tutorial"}
+{"id": "gp-020", "subject": "python", "kind": "p_slice", "question": "What does this Python code print?\n```python\ns = 'dictionary'\nprint(s[::-1][3:7])\n```", "answer": "noit"}
+{"id": "gp-021", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(57 // -3, 57 % -3)\n```", "answer": "-19 0"}
+{"id": "gp-022", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(4 // 5, 4 % 5)\n```", "answer": "0 4"}
+{"id": "gp-023", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(12 // 4, 12 % 4)\n```", "answer": "3 0"}
+{"id": "gp-024", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(-10 // -3, -10 % -3)\n```", "answer": "3 -1"}
+{"id": "gp-025", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(-26 // 4, -26 % 4)\n```", "answer": "-7 2"}
+{"id": "gp-026", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(35 // 5, 35 % 5)\n```", "answer": "7 0"}
+{"id": "gp-027", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(-39 // 3, -39 % 3)\n```", "answer": "-13 0"}
+{"id": "gp-028", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(45 // -3, 45 % -3)\n```", "answer": "-15 0"}
+{"id": "gp-029", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(9 // -3, 9 % -3)\n```", "answer": "-3 0"}
+{"id": "gp-030", "subject": "python", "kind": "p_intdiv", "question": "What does this Python code print?\n```python\nprint(0 // 3, 0 % 3)\n```", "answer": "0 0"}
+{"id": "gp-031", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [10, 6, 9, 16]\nxs.insert(1, 24)\nprint(xs)\n```", "answer": "[10, 24, 6, 9, 16]"}
+{"id": "gp-032", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [18, 6, 15, 5]\nxs.append(27)\nprint(xs)\n```", "answer": "[18, 6, 15, 5, 27]"}
+{"id": "gp-033", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [1, 6, 12, 15]\nxs.insert(1, 27)\nprint(xs)\n```", "answer": "[1, 27, 6, 12, 15]"}
+{"id": "gp-034", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [1, 16, 4, 7]\nxs.insert(1, 29)\nprint(xs)\n```", "answer": "[1, 29, 16, 4, 7]"}
+{"id": "gp-035", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [1, 2, 3, 16]\nxs.append(26)\nprint(xs)\n```", "answer": "[1, 2, 3, 16, 26]"}
+{"id": "gp-036", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [12, 7, 17, 3]\nxs.remove(17)\nprint(xs)\n```", "answer": "[12, 7, 3]"}
+{"id": "gp-037", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [15, 2, 9, 14]\nxs.insert(1, 27)\nprint(xs)\n```", "answer": "[15, 27, 2, 9, 14]"}
+{"id": "gp-038", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [8, 16, 6, 3]\nxs.remove(6)\nprint(xs)\n```", "answer": "[8, 16, 3]"}
+{"id": "gp-039", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [16, 8, 3, 7]\nxs.append(20)\nprint(xs)\n```", "answer": "[16, 8, 3, 7, 20]"}
+{"id": "gp-040", "subject": "python", "kind": "p_list_ops", "question": "What does this Python code print?\n```python\nxs = [14, 2, 11, 13]\nxs.remove(11)\nprint(xs)\n```", "answer": "[14, 2, 13]"}
+{"id": "gp-041", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [6, 5, 2]\ny = xs.append(13)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-042", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [4, 2, 5]\ny = xs.append(18)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-043", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [9, 8, 4]\ny = xs.append(16)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-044", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [9, 2, 3]\ny = xs.append(13)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-045", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [5, 8, 9]\ny = xs.append(11)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-046", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [5, 4, 3]\ny = xs.append(19)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-047", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [7, 8, 2]\ny = xs.append(10)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-048", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [9, 4, 7]\ny = xs.append(17)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-049", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [6, 9, 2]\ny = xs.append(19)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-050", "subject": "python", "kind": "p_append_none", "question": "What does this Python code print?\n```python\nxs = [4, 9, 1]\ny = xs.append(15)\nprint(y, len(xs))\n```", "answer": "None 4"}
+{"id": "gp-051", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'c': 5, 'b': 4, 'a': 3}\nd['c'] += 1\nprint(d.get('z', 0) + len(d))\n```", "answer": "3"}
+{"id": "gp-052", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'a': 6, 'c': 4, 'b': 3}\nd['a'] += 4\nprint(d.get('c', 0) + len(d))\n```", "answer": "7"}
+{"id": "gp-053", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'a': 5, 'e': 7, 'd': 6}\nd['a'] += 5\nprint(d.get('e', 0) + len(d))\n```", "answer": "10"}
+{"id": "gp-054", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'a': 8, 'd': 6, 'e': 3}\nd['a'] += 3\nprint(d.get('e', 0) + len(d))\n```", "answer": "6"}
+{"id": "gp-055", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'e': 3, 'd': 4, 'b': 5}\nd['e'] += 4\nprint(d.get('d', 0) + len(d))\n```", "answer": "7"}
+{"id": "gp-056", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'c': 4, 'd': 5, 'e': 4}\nd['c'] += 5\nprint(d.get('c', 0) + len(d))\n```", "answer": "12"}
+{"id": "gp-057", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'d': 9, 'b': 1, 'a': 6}\nd['d'] += 2\nprint(d.get('a', 0) + len(d))\n```", "answer": "9"}
+{"id": "gp-058", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'a': 5, 'b': 4, 'd': 6}\nd['a'] += 2\nprint(d.get('d', 0) + len(d))\n```", "answer": "9"}
+{"id": "gp-059", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'d': 7, 'e': 7, 'b': 5}\nd['d'] += 1\nprint(d.get('e', 0) + len(d))\n```", "answer": "10"}
+{"id": "gp-060", "subject": "python", "kind": "p_dict", "question": "What does this Python code print?\n```python\nd = {'a': 4, 'c': 3, 'e': 1}\nd['a'] += 4\nprint(d.get('c', 0) + len(d))\n```", "answer": "6"}
+{"id": "gp-061", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 1 for x in range(9) if x % 3 == 0])\n```", "answer": "[-1, 8, 35]"}
+{"id": "gp-062", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 0 for x in range(5) if x % 2 == 0])\n```", "answer": "[0, 4, 16]"}
+{"id": "gp-063", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 0 for x in range(12) if x % 2 == 0])\n```", "answer": "[0, 4, 16, 36, 64, 100]"}
+{"id": "gp-064", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 2 for x in range(10) if x % 3 == 0])\n```", "answer": "[-2, 7, 34, 79]"}
+{"id": "gp-065", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 2 for x in range(9) if x % 2 == 0])\n```", "answer": "[-2, 2, 14, 34, 62]"}
+{"id": "gp-066", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 1 for x in range(5) if x % 3 == 0])\n```", "answer": "[-1, 8]"}
+{"id": "gp-067", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 2 for x in range(5) if x % 2 == 0])\n```", "answer": "[-2, 2, 14]"}
+{"id": "gp-068", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 2 for x in range(11) if x % 2 == 0])\n```", "answer": "[-2, 2, 14, 34, 62, 98]"}
+{"id": "gp-069", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 2 for x in range(7) if x % 2 == 0])\n```", "answer": "[-2, 2, 14, 34]"}
+{"id": "gp-070", "subject": "python", "kind": "p_comp", "question": "What does this Python code print?\n```python\nprint([x * x - 1 for x in range(12) if x % 2 == 0])\n```", "answer": "[-1, 3, 15, 35, 63, 99]"}
+{"id": "gp-071", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('Hello World'.upper())\n```", "answer": "HELLO WORLD"}
+{"id": "gp-072", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('data Science'.split())\n```", "answer": "['data', 'Science']"}
+{"id": "gp-073", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('data Science'.swapcase())\n```", "answer": "DATA sCIENCE"}
+{"id": "gp-074", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('make it Work'.split())\n```", "answer": "['make', 'it', 'Work']"}
+{"id": "gp-075", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('zero to Hero'.split())\n```", "answer": "['zero', 'to', 'Hero']"}
+{"id": "gp-076", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('python Rocks'.count('o'))\n```", "answer": "2"}
+{"id": "gp-077", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('python Rocks'.title())\n```", "answer": "Python Rocks"}
+{"id": "gp-078", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('make it Work'.title())\n```", "answer": "Make It Work"}
+{"id": "gp-079", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('data Science'.upper())\n```", "answer": "DATA SCIENCE"}
+{"id": "gp-080", "subject": "python", "kind": "p_string", "question": "What does this Python code print?\n```python\nprint('zero to Hero'.lower())\n```", "answer": "zero to hero"}
+{"id": "gp-081", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 5, 7, 0\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-082", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 7, 0, 8\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "True False"}
+{"id": "gp-083", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 9, 8, 6\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-084", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 7, 7, 2\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-085", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 10, 3, 2\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-086", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 6, 4, 2\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-087", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 8, 5, 0\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-088", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 9, 1, 4\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "True True"}
+{"id": "gp-089", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 6, 10, 1\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-090", "subject": "python", "kind": "p_bool", "question": "What does this Python code print?\n```python\na, b, c = 5, 2, 2\nprint(a > b and b < c or a == c, not (a < c))\n```", "answer": "False True"}
+{"id": "gp-091", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 4):\n    if i % 2:\n        total += i * 1\n    else:\n        total -= i\nprint(total)\n```", "answer": "2"}
+{"id": "gp-092", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 3):\n    if i % 2:\n        total += i * 3\n    else:\n        total -= i\nprint(total)\n```", "answer": "1"}
+{"id": "gp-093", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 7):\n    if i % 2:\n        total += i * 1\n    else:\n        total -= i\nprint(total)\n```", "answer": "-3"}
+{"id": "gp-094", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 3):\n    if i % 2:\n        total += i * 1\n    else:\n        total -= i\nprint(total)\n```", "answer": "-1"}
+{"id": "gp-095", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 7):\n    if i % 2:\n        total += i * 3\n    else:\n        total -= i\nprint(total)\n```", "answer": "15"}
+{"id": "gp-096", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 8):\n    if i % 2:\n        total += i * 4\n    else:\n        total -= i\nprint(total)\n```", "answer": "52"}
+{"id": "gp-097", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 8):\n    if i % 2:\n        total += i * 3\n    else:\n        total -= i\nprint(total)\n```", "answer": "36"}
+{"id": "gp-098", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 6):\n    if i % 2:\n        total += i * 2\n    else:\n        total -= i\nprint(total)\n```", "answer": "12"}
+{"id": "gp-099", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 6):\n    if i % 2:\n        total += i * 3\n    else:\n        total -= i\nprint(total)\n```", "answer": "21"}
+{"id": "gp-100", "subject": "python", "kind": "p_loop", "question": "What does this Python code print?\n```python\ntotal = 0\nfor i in range(1, 7):\n    if i % 2:\n        total += i * 4\n    else:\n        total -= i\nprint(total)\n```", "answer": "24"}

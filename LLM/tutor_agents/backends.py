@@ -101,7 +101,7 @@ def strip_thinking(text: str) -> str:
 
 # A reply that runs past its end-of-turn marker starts writing the next turns itself. With special tokens skipped in
 # decoding, those show up as a bare role name on its own line ("\nuser\n", "\nassistant\n").
-_RUN_ON = re.compile(r"(<\|im_end\|>|<\|im_start\|>|<end_of_turn>|<start_of_turn>|\n\s*(user|assistant|model|system)\s*\n)",
+_RUN_ON = re.compile(r"(<\|im_end\|>|<\|im_start\|>|<end_of_turn>|<start_of_turn>|<turn\|>|<\|turn>|\n\s*(user|assistant|model|system)\s*\n)",
                      re.IGNORECASE)
 
 
@@ -113,11 +113,11 @@ def trim_run_on(text: str) -> str:
 
 def stop_token_ids(tokenizer: Any) -> List[int]:
     """Token ids that end a reply: the tokenizer's EOS plus the chat end-of-turn markers (Qwen <|im_end|>, Gemma
-    <end_of_turn>). Without these the model keeps going and writes the learner's next turn itself."""
+    <end_of_turn>, Gemma 4 <turn|>). Without these the model keeps going and writes the learner's next turn itself."""
     ids: List[int] = []
     eos = getattr(tokenizer, "eos_token_id", None)
     ids += eos if isinstance(eos, list) else ([eos] if eos is not None else [])
-    for marker in ("<|im_end|>", "<end_of_turn>", "<|endoftext|>"):
+    for marker in ("<|im_end|>", "<end_of_turn>", "<turn|>", "<|endoftext|>"):
         try:
             tid = tokenizer.convert_tokens_to_ids(marker)
         except Exception:  # noqa: BLE001 - tokenizers without that token
