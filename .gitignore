@@ -17,3 +17,7 @@ LLM/checkpoint-*/
 
 # Learners questions exported for fine-tuning (personal data, never commit)
 LLM/data/user_training*.jsonl
+
+# Home GPU PC model tokens (start-models.ps1)
+deploy/home-pc/tokens.local
+model-tokens.txt

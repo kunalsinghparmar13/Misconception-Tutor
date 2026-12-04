@@ -49,6 +49,9 @@ app = Flask(__name__)
 _state: Dict[str, Any] = {"backend": None, "error": None, "loading": False}
 _state_lock = threading.Lock()
 _queue_lock = threading.Lock()
+# One generation at a time: model.generate is not thread-safe on one GPU. Running requests in parallel threads
+# corrupted CUDA state ("illegal memory access") and hung the server with every slot taken ("Model is busy").
+_gen_lock = threading.Lock()
 _waiting = 0  # requests running or queued for the single GPU
 MAX_WAITING = int(os.getenv("MODEL_MAX_QUEUE", "3"))
 
@@ -203,9 +206,16 @@ def chat_completions():
     def run() -> Dict[str, Any]:
         global _waiting
         try:
-            text = backend.generate(params["messages"], max_new_tokens=params["max_tokens"], temperature=params["temperature"])
+            with _gen_lock:  # the others wait here, in order, instead of sharing the GPU
+                text = backend.generate(params["messages"], max_new_tokens=params["max_tokens"], temperature=params["temperature"])
         except Exception as exc:  # noqa: BLE001
-            return {"error": f"Generation failed: {type(exc).__name__}: {exc}"}
+            message = f"{type(exc).__name__}: {exc}"
+            if "CUDA error" in message:
+                # A CUDA fault leaves the GPU context broken: every later call fails. Exit so the service manager
+                # (systemd Restart=always, or the restart loop in start-models.ps1) reloads the model cleanly.
+                print(f"FATAL: {message.splitlines()[0]} -- restarting the model server", flush=True)
+                threading.Timer(1.0, lambda: os._exit(3)).start()
+            return {"error": f"Generation failed: {message}"}
         finally:
             with _queue_lock:
                 _waiting -= 1

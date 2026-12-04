@@ -64,6 +64,20 @@ LLM_BACKEND_TOKEN=...
 
 `.env` is git-ignored, so the tokens never reach GitHub. Anyone without a token gets `401 Unauthorized`.
 
+## Windows without WSL (plain PowerShell)
+
+If the models run directly in Windows, start both with one command from the project folder:
+
+```powershell
+git pull
+powershell -ExecutionPolicy Bypass -File deploy\home-pc\start-models.ps1
+```
+
+The first run asks for the two tokens (the same values as `LLM_BACKEND_TOKEN` and `HUMEX_MODEL_TOKEN` in the app's
+`.env`) and saves them in `deploy\home-pc\tokens.local`, which git ignores. It stops any old servers on ports 8001 and
+8002, starts Gemma and waits until it has loaded, then starts Humex. Each model runs in its own window, and that window
+restarts the model by itself if it ever crashes. Leave both windows open.
+
 ## Everyday use
 
 ```bash

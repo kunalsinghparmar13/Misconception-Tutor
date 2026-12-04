@@ -38,7 +38,7 @@ def extract(reply: str) -> tuple[str | None, bool]:
     """(final answer, followed the 'Answer:' format)."""
     hits = re.findall(r"(?im)^\s*\**\s*(?:final\s+)?answer\s*\**\s*[:：]\s*\**\s*(.+?)\s*$", reply)
     if hits:
-        return hits[-1], True
+        return hits[0], True  # first answer: the old server lets Gemma keep writing after it
     boxed = re.findall(r"\\boxed\{([^{}]+)\}", reply)
     if boxed:
         return boxed[-1], False
