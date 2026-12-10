@@ -3,6 +3,11 @@
     python LLM/train/build_humex_v6.py --old-mixes <dir with out/, out_v3/, out_v4/> --out <dir> \
         [--exclude cases.jsonl] [--user-data LLM/data/user_training.jsonl]
 
+v7 (fixes v6's forgetting: 75.0% -> 64.1% on its own reasoning tests): more replay and the exact-label skill data,
+    python LLM/train/build_humex_v6.py ... --replay-share 0.45 --extra skills/correct_is_correct.jsonl skills/code_tracing.jsonl
+and in the training notebook start again from the v4 adapter, and keep the new adapter only if the held-out
+accuracy is not lower than v4's (the notebook prints before/after) and it passes LLM/eval/benchmarks_20/gate.py.
+
 Why: a 200-question test of v4 (2026-11-25) found the model never says a maths answer is wrong, rarely offers a
 truly different method, and replies in ~12 words. Code now patches those at runtime (tutor_agents/humex_style.py);
 this data teaches the model itself to do it, so the patches are needed less and replies read naturally.
@@ -554,6 +559,11 @@ def main() -> int:
     ap.add_argument("--user-data", type=Path, help="real Humo conversations from export_user_training_data.py")
     ap.add_argument("--tokenizer", type=Path, default=ROOT / "LLM" / "humex" / "tokenizer.json")
     ap.add_argument("--max-tokens", type=int, default=1900)
+    ap.add_argument("--replay-share", type=float, default=0.0,
+                    help="share of the final mix that is replay of the v2-v4 data (e.g. 0.45 for v7). v6 used ~25%% "
+                         "and lost 11 points of reasoning; 0 keeps the fixed v6 counts")
+    ap.add_argument("--extra", type=Path, nargs="*", default=[],
+                    help="more chat-format jsonl files to train on, e.g. build_skill_data.py output")
     args = ap.parse_args()
 
     exclude = {json.loads(x)["message"] for x in args.exclude.open()} if args.exclude else set()
@@ -582,11 +592,21 @@ def main() -> int:
 
     write("humo_coach", B.rows)
     write("humo_reviewer", reviews)
+    extra = [r for path in args.extra for r in jl(path)]
+    if extra:
+        write("skills_exact", extra)
+    new_rows = stats["humo_coach"][0] + stats["humo_reviewer"][0] + stats.get("skills_exact", (0, 0))[0]
+    scale = 1.0
+    if args.replay_share > 0:   # replay = share / (1 - share) x the new rows, spread over REPLAY's proportions
+        scale = (args.replay_share / (1 - args.replay_share)) * new_rows / sum(REPLAY.values())
     replay = []
     for rel, n in REPLAY.items():
         rows = jl(args.old_mixes / rel)
         rng.shuffle(rows)
-        replay += rows[:n]
+        take = round(n * scale)
+        if take > len(rows):
+            print(f"note: {rel} has only {len(rows)} rows (wanted {take})")
+        replay += rows[:take]
     write("replay_v2_v4", replay)
     if args.user_data and args.user_data.exists():
         write("humo_user_conversations", jl(args.user_data))

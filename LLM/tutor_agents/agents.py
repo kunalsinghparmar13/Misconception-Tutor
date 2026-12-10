@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional
 
 from . import grounding as gr
+from . import verdicts
 from . import parsing, prompts
 from .model_client import ChatResult, ModelClient
 
@@ -18,6 +19,12 @@ EXPLAIN_HEADINGS = {
     "what_went_wrong": ["what went wrong", "where it went wrong", "the mistake"],
     "why_mistake": ["why you made this mistake", "why this mistake happens", "why you made that mistake", "why it happens"],
     "correct_thinking": ["how to think about it correctly", "the right way to think", "correct thinking", "how to fix it"],
+    "check_yourself": ["check yourself", "try this"],
+}
+# When the exact tools prove the learner right, the explainer confirms instead (prompts.CONFIRMER).
+CONFIRM_HEADINGS = {
+    "verdict": ["verdict"],
+    "why_it_works": ["why it works", "why this works", "why your method works"],
     "check_yourself": ["check yourself", "try this"],
 }
 
@@ -34,6 +41,7 @@ class Explanation:
     misconception: str
     model: str
     seconds: float
+    confirmed: bool = False   # the learner was right: this confirms and explains, it names no mistake
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -81,8 +89,19 @@ def fast_mode() -> bool:
 FAST_TOKENS = {"explainer": 260, "solver": 300, "practice": 420, "reviewer": 120}
 
 
+def env_flag(name: str) -> Optional[bool]:
+    """True/False from an on/off environment variable; None when unset (the model server's default applies)."""
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class Agent:
     name = "agent"
+    # Agents that solve or check (solver, reviewer) may ask a Qwen model to think first: LLM_SOLVE_THINKING=1.
+    # Gemma ignores it. Off by default: at today's GPU speed it adds many seconds per call.
+    solves = False
     max_tokens = 512
     temperature = 0.2
 
@@ -92,10 +111,15 @@ class Agent:
             self.max_tokens = min(self.max_tokens, FAST_TOKENS[self.name])
 
     def _ask(self, system: str, user: str) -> ChatResult:
+        extra = {}
+        thinking = env_flag("LLM_SOLVE_THINKING") if self.solves else None
+        if thinking is not None:
+            extra["thinking"] = thinking
         return self.client.chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             max_tokens=self.max_tokens,
             temperature=self.temperature,
+            **extra,
         )
 
 
@@ -107,12 +131,25 @@ class ExplainerAgent(Agent):
     max_tokens = 520
 
     def run(self, question: str, grounding: gr.Grounding, feedback: Optional[List[str]] = None) -> Explanation:
+        # Correct is correct: when the exact tools prove the learner right, never ask the model what went wrong
+        # (the "explain the mistake" prompt makes it invent one).
+        confirming = grounding.student_correct is True
+        system = prompts.CONFIRMER if confirming else prompts.EXPLAINER
         user = f"Learner's message:\n{question}\n"
         if grounding.facts_block():
             user += f"\n{grounding.facts_block()}\n"
         if feedback:
             user += "\nA reviewer found problems with your previous attempt. Fix them:\n" + "\n".join(f"- {f}" for f in feedback) + "\n"
-        res = self._ask(prompts.EXPLAINER, user)
+        res = self._ask(system, user)
+        problem = verdicts.contradiction(res.text, grounding.student_correct)
+        if problem and not feedback:   # one retry with the exact fact spelled out
+            fact = "The learner's answer is CORRECT." if confirming else "The learner's answer is NOT correct."
+            retry = user + f"\nYour previous reply {problem}. {fact} This was checked exactly. Rewrite your reply.\n"
+            res = self._ask(system, retry)
+        if confirming:
+            sections = parsing.split_sections(res.text, CONFIRM_HEADINGS)
+            return Explanation(text=res.text, sections=sections, misconception="", model=res.model, seconds=res.seconds,
+                               confirmed=True)
         sections = parsing.split_sections(res.text, EXPLAIN_HEADINGS)
         label = (sections.get("misconception") or parsing.find_field(res.text, ["misconception"]) or "").split("\n")[0].strip(" .*")
         label = _clip(label, 80) or (grounding.misconception_id or "")
@@ -124,6 +161,7 @@ class SolverAgent(Agent):
     """Correct answer for maths, correct code for programming."""
 
     name = "solver"
+    solves = True
     max_tokens = 600
     temperature = 0.1
 
@@ -332,6 +370,7 @@ class ReviewerAgent(Agent):
     """Checks everything. Exact tools decide pass/fail; the model adds an advisory critique."""
 
     name = "reviewer"
+    solves = True
     max_tokens = 220
     temperature = 0.0
 
@@ -344,9 +383,7 @@ class ReviewerAgent(Agent):
             elif not solution.final_answer:
                 checks.append(Check("answer_matches_exact_value", "fail", "The solver did not give a clearly marked 'Final answer'."))
             else:
-                expected = gr.parse_number(grounding.verified_answer)
-                got = gr.parse_number(solution.final_answer)
-                if expected is not None and got is not None and expected == got:
+                if gr.same_answer(grounding.verified_answer, solution.final_answer, grounding.kind):
                     checks.append(Check("answer_matches_exact_value", "pass", f"Final answer {solution.final_answer} equals the exact value {grounding.verified_answer}."))
                 else:
                     checks.append(Check("answer_matches_exact_value", "fail", f"Solver answered '{solution.final_answer}' but the exact value is {grounding.verified_answer}."))
@@ -364,15 +401,25 @@ class ReviewerAgent(Agent):
 
     def check_explanation(self, grounding: gr.Grounding, explanation: Explanation) -> List[Check]:
         checks: List[Check] = []
-        required = ["what_went_wrong", "why_mistake", "correct_thinking"]
+        if explanation.confirmed:
+            required = ["verdict", "why_it_works"]
+            covered = "Explanation confirms the learner's correct answer and explains why it works."
+        else:
+            required = ["what_went_wrong", "why_mistake", "correct_thinking"]
+            covered = "Explanation covers what went wrong, why the mistake happens and the correct idea."
         missing = [k for k in required if k not in explanation.sections]
         if missing:
             checks.append(Check("explanation_structure", "warn", "Explanation is missing sections: " + ", ".join(m.replace("_", " ") for m in missing) + "."))
         else:
-            checks.append(Check("explanation_structure", "pass", "Explanation covers what went wrong, why the mistake happens and the correct idea."))
+            checks.append(Check("explanation_structure", "pass", covered))
+        problem = verdicts.contradiction(explanation.text, grounding.student_correct)
+        if grounding.student_correct is not None:
+            checks.append(Check("verdict_matches_exact_check", "fail" if problem else "pass",
+                                f"Explanation {problem}; the exact check says the learner is "
+                                f"{'right' if grounding.student_correct else 'wrong'}." if problem else
+                                "Explanation agrees with the exact check on whether the learner is right."))
         if grounding.verified_answer and grounding.kind != "python":
-            expected = gr.parse_number(grounding.verified_answer)
-            if expected is not None and expected not in gr.numbers_in(explanation.text):
+            if not gr.reveals_answer(explanation.text, grounding):
                 checks.append(Check("explanation_mentions_exact_value", "warn", f"Explanation never states the exact value {grounding.verified_answer}."))
         if grounding.is_code and grounding.code_run and not grounding.code_run.get("success"):
             etype = str(grounding.code_run.get("error_type") or "")
@@ -411,8 +458,11 @@ class ReviewerAgent(Agent):
         if probe.verified_answer is None or probe.kind == "python":
             item.verification = "not machine-checkable"
             return "unknown"
-        stated, exact = gr.parse_number(item.correct_answer or ""), gr.parse_number(probe.verified_answer)
-        if stated is None or exact is None or stated != exact:
+        same = gr.same_answer(probe.verified_answer, item.correct_answer or "", probe.kind)
+        if same is None:
+            item.verification = "not machine-checkable"
+            return "unknown"
+        if not same:
             return "wrong"
         item.verified, item.verification = True, "answer computed exactly"
         return "ok"

@@ -274,7 +274,8 @@ class TutorPipeline:
 
 def compose_markdown(result: Dict[str, Any]) -> str:
     explanation, solution, review = result["explanation"], result["solution"], result["review"]
-    parts = ["## Why this went wrong", explanation["text"], "## The correct " + ("code" if solution["kind"] == "code" else "answer"), solution["text"]]
+    heading = "## Why your answer is right" if explanation.get("confirmed") else "## Why this went wrong"
+    parts = [heading, explanation["text"], "## The correct " + ("code" if solution["kind"] == "code" else "answer"), solution["text"]]
     run = solution.get("run")
     if solution["kind"] == "code" and run:
         out = (run.get("stdout") or "").strip()

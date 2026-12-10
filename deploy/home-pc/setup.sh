@@ -18,6 +18,8 @@
 #   APP_DIR        where to put the code         (default: ~/Misconception-Tutor)
 #   QWEN_ADAPTER   folder under the repo for Qwen (default: LLM/humex; LLM/humex-v6 for the v6 adapter)
 #   MODELS         "qwen gemma", "qwen" or "gemma" (default: both)
+#   QWEN_EXTRA_ADAPTERS  more adapters next to Qwen's main one, picked per request
+#                  (default: solver=LLM/humex, i.e. v4 for reasoning, when QWEN_ADAPTER is the v6 one)
 #   SKIP_FUNNEL=1  do not publish with Tailscale (only reachable on this PC / your LAN)
 set -euo pipefail
 
@@ -25,6 +27,8 @@ REPO_URL="${REPO_URL:-https://github.com/kunalsinghparmar13/Misconception-Tutor.
 APP_DIR="${APP_DIR:-$HOME/Misconception-Tutor}"
 QWEN_ADAPTER="${QWEN_ADAPTER:-LLM/humex}"
 MODELS="${MODELS:-qwen gemma}"
+if [ "$QWEN_ADAPTER" = "LLM/humex-v6" ]; then QWEN_EXTRA_ADAPTERS="${QWEN_EXTRA_ADAPTERS-solver=LLM/humex}"; fi
+QWEN_EXTRA_ADAPTERS="${QWEN_EXTRA_ADAPTERS:-}"
 ENV_DIR=/etc/misconception-tutor
 RUN_USER="$(id -un)"
 
@@ -67,6 +71,7 @@ else
   GIT_LFS_SKIP_SMUDGE=1 git clone "$REPO_URL" "$APP_DIR"
 fi
 include="$QWEN_ADAPTER/*,LLM/adapter_model.safetensors"
+for pair in ${QWEN_EXTRA_ADAPTERS//,/ }; do include="$include,${pair#*=}/*"; done
 git -C "$APP_DIR" lfs pull --include="$include"
 for f in "$APP_DIR/$QWEN_ADAPTER/adapter_model.safetensors" "$APP_DIR/LLM/adapter_model.safetensors"; do
   [ "$(stat -c %s "$f")" -gt 1000000 ] || die "$f is still a Git LFS pointer. Check that git lfs is working."
@@ -82,8 +87,8 @@ if [ ! -d "$APP_DIR/.venv-serve" ]; then python3 -m venv "$APP_DIR/.venv-serve";
 # ---------------------------------------------------------------- 5. services
 say "Creating the services"
 sudo mkdir -p "$ENV_DIR"
-write_env() {  # name port adapter model-name; keeps an existing token so the app keeps working
-  local name=$1 port=$2 adapter=$3 label=$4 file="$ENV_DIR/$1.env" token=""
+write_env() {  # name port adapter model-name [extra-adapters]; keeps an existing token so the app keeps working
+  local name=$1 port=$2 adapter=$3 label=$4 extra=${5:-} file="$ENV_DIR/$1.env" token=""
   if sudo test -f "$file"; then token=$(sudo sed -n 's/^MODEL_SERVER_TOKEN=//p' "$file"); fi
   [ -n "$token" ] || token=$(openssl rand -hex 32)
   sudo tee "$file" >/dev/null <<EOF
@@ -92,6 +97,7 @@ LLM_ADAPTER_PATH=$APP_DIR/$adapter
 LLM_MODEL_NAME=$label
 MODEL_SERVER_TOKEN=$token
 LLM_LOAD_4BIT=1
+LLM_EXTRA_ADAPTERS=$extra
 MODEL_MAX_QUEUE=3
 HF_HOME=$HOME/.cache/huggingface
 PYTHONUNBUFFERED=1
@@ -121,7 +127,7 @@ EOF
 }
 for m in $MODELS; do
   case $m in
-    qwen)  write_env qwen 8001 "$QWEN_ADAPTER" humex-qwen35-4b
+    qwen)  write_env qwen 8001 "$QWEN_ADAPTER" humex-qwen35-4b "$QWEN_EXTRA_ADAPTERS"
            write_unit qwen "Humex tutor model (Qwen3.5-4B LoRA) on :8001" ;;
     gemma) write_env gemma 8002 LLM misconception-tutor-gemma4-e4b
            write_unit gemma "Main tutor model (Gemma-4 E4B LoRA) on :8002" ;;

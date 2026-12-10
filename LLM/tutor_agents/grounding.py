@@ -164,6 +164,218 @@ def extract_python(text: str) -> Optional[str]:
         lines = [ln for ln in text.splitlines() if ln.strip()]
         return "\n".join(lines) or None
 
+# ------------------------------------------------------------------------- algebra (SymPy)
+# Exact algebra checks: polynomial equations, factor / expand / simplify, derivatives. SymPy's parser evaluates
+# Python, so only a strict whitelist of characters (digits, x/y/z, + - * / ^ ( ) and spaces) is ever parsed, and
+# huge powers are refused so one message cannot make the server compute for minutes.
+
+_ALG_SAFE = re.compile(r"^[0-9xyz+\-*/^().\s]+$")
+_ALG_CHARS = r"[0-9xyzXYZ+\-*/^().\s×−²³]"
+
+
+def _sympy() -> Any:
+    try:
+        import sympy  # type: ignore
+
+        return sympy
+    except Exception:  # noqa: BLE001 - optional: without it these checks are skipped
+        return None
+
+
+def parse_algebra(text: str) -> Any:
+    """A SymPy expression for a short algebra string ('2x^2 + 3x', '(x+2)(x+3)'), or None if unsafe/unparseable."""
+    sp = _sympy()
+    if sp is None:
+        return None
+    t = (text or "").strip().strip(".,;:!?").lower()
+    t = t.replace("×", "*").replace("−", "-").replace("²", "^2").replace("³", "^3")
+    if not t or len(t) > 80 or not _ALG_SAFE.match(t) or not re.search(r"[xyz\d]", t):
+        return None
+    if re.search(r"(\^|\*\*)\s*\(?\s*-?\d{3,}", t) or re.search(r"\d{13,}", t) or "**" in t.replace("^", ""):
+        return None
+    from sympy.parsing.sympy_parser import (convert_xor, implicit_multiplication_application,  # type: ignore
+                                            parse_expr, standard_transformations)
+
+    try:
+        expr = parse_expr(t, local_dict={n: sp.Symbol(n) for n in "xyz"},
+                          transformations=standard_transformations + (implicit_multiplication_application, convert_xor))
+    except Exception:  # noqa: BLE001 - SyntaxError, TokenError, SympifyError, TypeError...
+        return None
+    return expr if isinstance(expr, sp.Basic) else None
+
+
+def sym_str(expr: Any) -> str:
+    """'x**2 + 5*x + 6' -> 'x^2 + 5x + 6' (how learners write it)."""
+    text = str(expr).replace("**", "^")
+    return re.sub(r"(\d)\*([a-z(])", r"\1\2", text).replace(")*(", ")(")
+
+
+def _equivalent(a: Any, b: Any) -> bool:
+    sp = _sympy()
+    try:
+        return bool(sp.simplify(a - b) == 0)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _roots_in(text: str) -> Optional[List[Any]]:
+    """'x = 2 and x = 3', 'x=2, 3', 'x = -1 or 4' -> [2, 3] as SymPy numbers."""
+    m = re.search(r"\bx\s*=\s*(.+)", text or "", re.IGNORECASE)
+    if not m:
+        return None
+    tail = re.split(r"[.?!](?:\s|$)|\n", m.group(1))[0]
+    parts = [q for q in re.split(r",|;|\band\b|\bor\b|\bx\s*=", tail, flags=re.IGNORECASE) if q.strip()]
+    values = [parse_algebra(q) for q in parts]
+    if not values or any(v is None or v.free_symbols for v in values):
+        return None
+    return values
+
+
+def _same_roots(a: List[Any], b: List[Any]) -> bool:
+    left = list(b)
+    for r in a:
+        hit = next((i for i, v in enumerate(left) if _equivalent(r, v)), None)
+        if hit is None:
+            return False
+        left.pop(hit)
+    return not left
+
+
+def same_answer(expected: str, got: str, kind: str = "") -> Optional[bool]:
+    """Exact comparison of two answers: numbers, root lists ('x = 2 or x = 3') or algebra. None = cannot tell."""
+    if kind == "algebra" or (kind == "equation" and " or " in (expected or "")):
+        if kind == "equation":
+            want, have = _roots_in(expected), _roots_in(got) or _roots_in("x = " + (got or ""))
+            return None if want is None or have is None else _same_roots(want, have)
+        a, b = parse_algebra(expected), parse_algebra(got)
+        return None if a is None or b is None else _equivalent(a, b)
+    e, g = parse_number(expected or ""), parse_number(got or "")
+    return None if e is None or g is None else e == g
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s*]", "", (text or "").lower()).replace("**", "^")
+
+
+def reveals_answer(text: str, g: "Grounding") -> bool:
+    """Does ``text`` state the verified answer? Numbers are compared exactly; algebra answers by their written form
+    (any order of the factors)."""
+    if not g.verified_answer:
+        return False
+    if g.kind == "algebra":
+        body = _compact(text)
+        forms = {_compact(g.verified_answer)}
+        factors = re.findall(r"\([^()]+\)(?:\^\d+)?", g.verified_answer.replace(" ", ""))
+        if len(factors) >= 2:
+            forms.add("".join(reversed(factors)))
+        return any(f and f in body for f in forms)
+    if g.kind == "equation" and " or " in g.verified_answer:
+        roots = _roots_in(g.verified_answer) or []
+        nums = numbers_in(text)
+        return bool(roots) and all(any(_equivalent(r, n) for n in nums) for r in roots)
+    target = parse_number(g.verified_answer)
+    return target is not None and any(n == target for n in numbers_in(text))
+
+
+_ALG_TASK = re.compile(
+    r"\b(?P<task>factori[sz]e|factor|expand|simplify|differentiate|derivative of|d/dx(?: of)?)\s*:?\s*"
+    r"(?P<expr>" + _ALG_CHARS + r"+?)\s*(?=,|;|\?|\bi got\b|\bmy answer\b|\bis it\b|\bi think\b|\banswer\b|\bis\b|=|$)",
+    re.IGNORECASE,
+)
+_ALG_CLAIM = re.compile(
+    r"(?:\bi got\b|\bmy answer is\b|\bis it\b|\bi think it'?s\b|\banswer\s*(?:is)?\s*:?|=|\bis\b)\s*"
+    r"(?P<ans>" + _ALG_CHARS + r"+)", re.IGNORECASE)
+
+
+# The learner's own prediction of what their code prints: "I think it prints 10", "my guess is [1, 2]".
+# "It should print X" is left out on purpose: that is what they WANT, not what they predict it does.
+_PREDICTION = re.compile(
+    r"(?:\bi (?:think|guess|bet|predict|expect)(?: that)?|\bmy (?:guess|prediction|answer) is|\bpredicted)\s*"
+    r"(?:it(?:'ll| will)?|the (?:code|program|output)(?: will)?|this(?: will)?)?\s*"
+    r"(?:prints?|outputs?|displays?|shows?|returns?|gives?|is|be)?\s*:?\s*"
+    r"(?P<p>`[^`\n]+`|'[^'\n]+'|\"[^\"\n]+\"|[^\n.?!]+)",
+    re.IGNORECASE,
+)
+
+
+def _norm_output(text: str) -> str:
+    return " ".join((text or "").strip().strip("`'\"").split())
+
+
+def code_prediction(message: str, code: str) -> Optional[str]:
+    """The output the learner predicts, from the prose around their code (never from inside the code)."""
+    prose = (message or "").replace(code or "", " ")
+    prose = re.sub(r"```.*?```", " ", prose, flags=re.DOTALL)
+    m = _PREDICTION.search(prose)
+    if not m:
+        return None
+    guess = _norm_output(m.group("p"))
+    return guess or None
+
+
+def _ground_algebra(question: str, g: "Grounding") -> bool:
+    """Polynomial equations of degree 2-4 and factor/expand/simplify/derivative tasks. True if it grounded."""
+    sp = _sympy()
+    if sp is None:
+        return False
+    x = sp.Symbol("x")
+    # --- polynomial equation in x (linear ones are handled exactly without SymPy above)
+    for em in _EQUATION.finditer(question):
+        lhs, rhs = parse_algebra(em.group("lhs")), parse_algebra(em.group("rhs"))
+        if lhs is None or rhs is None or (lhs - rhs).free_symbols != {x}:
+            continue
+        try:
+            degree = sp.Poly(lhs - rhs, x).degree()
+        except Exception:  # noqa: BLE001 - not a polynomial
+            continue
+        if not 2 <= degree <= 4:
+            continue
+        roots = [r for r in sp.solve(sp.Eq(lhs, rhs), x) if r.is_real]
+        g.kind = "equation"
+        g.expression = f"{' '.join(em.group('lhs').split())} = {' '.join(em.group('rhs').split())}"
+        g.verified_answer = " or ".join(f"x = {sym_str(r)}" for r in sorted(roots, key=float)) or "no real solution"
+        g.facts.append(f"Exact real solutions of {g.expression}: {g.verified_answer}.")
+        claimed = _roots_in(question.replace(em.group(0), " "))
+        if claimed is not None and roots:
+            g.student_answer = " or ".join(f"x = {sym_str(v)}" for v in claimed)
+            g.student_correct = _same_roots(roots, claimed)
+            g.facts.append(f"The learner's answer {g.student_answer} is {'correct' if g.student_correct else 'NOT correct'}"
+                           + ("" if g.student_correct or len(claimed) >= len(roots) else " (some solutions are missing)") + ".")
+        return True
+    # --- factor / expand / simplify / differentiate
+    m = _ALG_TASK.search(question)
+    if not m:
+        return False
+    expr = parse_algebra(m.group("expr"))
+    if expr is None or not expr.free_symbols:
+        return False
+    task = m.group("task").lower()
+    if task.startswith("factor"):
+        answer, label = sp.factor(expr), "factorised"
+    elif task == "expand":
+        answer, label = sp.expand(expr), "expanded"
+    elif task == "simplify":
+        answer, label = sp.simplify(expr), "simplified"
+    else:
+        answer, label = sp.diff(expr, x), "derivative (d/dx)"
+    g.kind = "algebra"
+    g.expression = f"{task} {' '.join(m.group('expr').split())}"
+    g.verified_answer = sym_str(answer)
+    g.facts.append(f"Exact {label} form of {' '.join(m.group('expr').split())}: {g.verified_answer}.")
+    cm = _ALG_CLAIM.search(question[m.end():])
+    claimed = parse_algebra(cm.group("ans")) if cm else None
+    if claimed is not None:
+        right = _equivalent(claimed, answer)
+        if right and task.startswith("factor"):
+            right = isinstance(claimed, (sp.Mul, sp.Pow))          # equal, but must actually be factorised
+        elif right and task == "expand":
+            right = sp.expand(claimed) == claimed                    # equal, but must actually be expanded
+        g.student_answer = sym_str(claimed)
+        g.student_correct = bool(right)
+        g.facts.append(f"The learner's answer {g.student_answer} is {'correct' if right else 'NOT correct'}"
+                       + ("" if right or not _equivalent(claimed, answer) else f" (it is equal, but not {label})") + ".")
+    return True
+
 
 # -------------------------------------------------------------------------- grounding
 
@@ -287,6 +499,14 @@ def _ground(question: str, subject: str) -> Grounding:
                     "Running the learner's code succeeded without an exception."
                     + (f" Exact output: {out!r}." if out else " It printed nothing.")
                 )
+                guess = code_prediction(question, code)
+                if guess is not None and out:
+                    # Code tracing: compare the learner's prediction with the real output, exactly.
+                    g.verified_answer = out
+                    g.student_answer = guess
+                    g.student_correct = _norm_output(out) == guess
+                    g.facts.append(f"The learner predicted the output {guess!r}; the real output is {out!r}, so the "
+                                   f"prediction is {'correct' if g.student_correct else 'NOT correct'}.")
             else:
                 g.facts.append(
                     f"Running the learner's code raised {run.get('error_type')} at line {run.get('line')}: "
@@ -339,6 +559,10 @@ def _ground(question: str, subject: str) -> Grounding:
                 g.facts.append(
                     f"The learner's answer {g.student_answer} is {'correct' if g.student_correct else 'NOT correct'}."
                 )
+        return g
+
+    # --- polynomial equations, factor/expand/simplify, derivatives (exact, with SymPy)
+    if _ground_algebra(question, g):
         return g
 
     # --- plain "what is 12*7+3?"

@@ -8,3 +8,4 @@ streamlit
 matplotlib
 langgraph==1.2.17
 langchain-core>=1.7,<1.8
+sympy>=1.13

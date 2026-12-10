@@ -215,7 +215,9 @@
       const top = el('div', 't-card-head');
       const left = el('div', 't-card-title');
       left.appendChild(el('span', 't-num', String(agent.number)));
-      left.appendChild(el('span', '', agent.title));
+      const titleText = el('span', '', agent.title);
+      titleText.dataset.agentTitle = agent.key;
+      left.appendChild(titleText);
       const chip = el('span', 't-chip', 'Waiting');
       top.appendChild(left);
       top.appendChild(chip);
@@ -268,7 +270,14 @@
   function renderExplanation(data) {
     const body = freshBody('explainer');
     const s = data.sections || {};
-    const order = [
+    // The exact check proved the learner right: confirm, never frame it as a mistake.
+    const titleEl = results.querySelector('[data-agent-title="explainer"]');
+    if (titleEl) titleEl.textContent = data.confirmed ? 'Why your answer is right' : 'Why it went wrong';
+    const order = data.confirmed ? [
+      ['verdict', 'Verdict'],
+      ['why_it_works', 'Why it works'],
+      ['check_yourself', 'Check yourself'],
+    ] : [
       ['misconception', 'The idea that tripped you up'],
       ['what_went_wrong', 'What went wrong'],
       ['why_mistake', 'Why this mistake happens'],
@@ -689,7 +698,8 @@
         setHint('Done · Ask a follow-up or try the practice problems');
         loadProgress(true);
         loadGamificationProfile();
-        renderExplainBackCard(r.misconception || 'Diagnosed concept', subject, currentSessionId);
+        renderExplainBackCard(r.misconception || 'Diagnosed concept', subject, currentSessionId,
+          Boolean(r.agents && r.agents.explanation && r.agents.explanation.confirmed));
       }
     } catch (error) {
       if (error.name !== 'AbortError') {
@@ -1552,7 +1562,7 @@
   }
 
   // Explain It Back Active Recall Card
-  function renderExplainBackCard(misconception, subject, sessionId) {
+  function renderExplainBackCard(misconception, subject, sessionId, confirmed = false) {
     let existing = document.getElementById('explain-back-card');
     if (existing) existing.remove();
 
@@ -1565,8 +1575,10 @@
     head.appendChild(title);
     head.appendChild(xpPill);
 
-    const prompt = el('p', 'explain-back-prompt',
-      `In your own words, why does the slip in "${misconception || 'this concept'}" occur, and what is the exact rule to solve it correctly?`
+    // A learner who was right gets asked why their method works, not about a slip they never made.
+    const prompt = el('p', 'explain-back-prompt', confirmed
+      ? 'Your answer was right. In your own words, why does your method work, and when would it stop working?'
+      : `In your own words, why does the slip in "${misconception || 'this concept'}" occur, and what is the exact rule to solve it correctly?`
     );
 
     const textarea = el('textarea', 'explain-back-textarea');

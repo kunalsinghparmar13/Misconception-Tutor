@@ -185,6 +185,44 @@ def _think_budget_guard(tokenizer: Any, prompt_len: int, budget: int, every: int
     return ThinkBudget()
 
 
+def cut_at_stop(text: str, stop: Optional[List[str]]) -> str:
+    """OpenAI-style ``stop``: end the reply at the first stop string (the stop string itself is not returned)."""
+    cuts = [text.find(s) for s in (stop or []) if s and s in text]
+    return text[:min(cuts)] if cuts else text
+
+
+def _stop_guard(tokenizer: Any, prompt_len: int, stop: List[str], window: int = 48) -> Any:
+    """Ends generation once the reply contains one of the ``stop`` strings (checked on the last few tokens)."""
+    import torch
+    from transformers import StoppingCriteria  # type: ignore
+
+    class StopStrings(StoppingCriteria):
+        def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> Any:
+            tail = tokenizer.decode(input_ids[0, prompt_len:][-window:], skip_special_tokens=True)
+            hit = any(s in tail for s in stop)
+            return torch.full((input_ids.shape[0],), hit, dtype=torch.bool, device=input_ids.device)
+
+    return StopStrings()
+
+
+def extra_adapters(value: Optional[str] = None) -> Dict[str, str]:
+    """``LLM_EXTRA_ADAPTERS="solver=LLM/humex,coach=LLM/humex-v6"``: more LoRA adapters on the same base model,
+    picked per request (``"adapter": "solver"``). One base in GPU memory, a few hundred MB per extra adapter. This is
+    how Humo can keep v6's coach voice while solving and reviewing with v4, which reasons better."""
+    out: Dict[str, str] = {}
+    for part in (value if value is not None else os.getenv("LLM_EXTRA_ADAPTERS", "")).split(","):
+        name, _, path = part.partition("=")
+        if name.strip() and path.strip():
+            out[name.strip()] = path.strip()
+    return out
+
+
+def _resolve(path: str) -> str:
+    """A repo-relative adapter folder (``LLM/humex``) or an absolute path / Hugging Face id."""
+    candidate = LLM_DIR.parent / path
+    return str(candidate) if not Path(path).is_absolute() and candidate.exists() else path
+
+
 def repetition_penalty(family: str) -> float:
     """``LLM_REPETITION_PENALTY`` (1.0 = off, the default). The repeat guard already ends loops; a penalty also stops
     them starting, but it pushes down every token already used, including the brackets and indents code needs."""
@@ -222,14 +260,42 @@ class _BaseBackend:
         self._lock = threading.Lock()  # one generation at a time on a single GPU
         self.family = "gemma"
 
-    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float,
-                  thinking: Optional[bool] = None) -> str:
+    adapters: Dict[str, str] = {}
+
+    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float, opts: Dict[str, Any]) -> str:
         raise NotImplementedError
 
     def generate(self, messages: List[Message], max_new_tokens: int = 512, temperature: float = 0.2,
-                 thinking: Optional[bool] = None) -> str:
+                 thinking: Optional[bool] = None, stop: Optional[List[str]] = None,
+                 adapter: Optional[str] = None) -> str:
+        """``thinking``: Qwen reasons first (None = LLM_THINKING). ``stop``: strings that end the reply.
+        ``adapter``: name of an extra adapter from LLM_EXTRA_ADAPTERS (unknown names use the main adapter)."""
+        opts = {"thinking": thinking, "stop": [x for x in (stop or []) if x], "adapter": adapter}
         with self._lock:
-            return cut_repeat(trim_run_on(strip_thinking(self._generate(messages, max_new_tokens, temperature, thinking))))
+            text = self._generate(messages, max_new_tokens, temperature, opts)
+        return cut_repeat(cut_at_stop(trim_run_on(strip_thinking(text)), opts["stop"]))
+
+    # ---- extra adapters (PEFT models: Unsloth and plain transformers) ----------------------------------------
+    def _load_extra_adapters(self) -> None:
+        self.adapters = {}
+        for name, path in extra_adapters().items():
+            try:
+                self.model.load_adapter(_resolve(path), adapter_name=name)  # type: ignore[attr-defined]
+                self.adapters[name] = path
+                print(f"[adapters] loaded extra adapter '{name}' from {path}", flush=True)
+            except Exception as exc:  # noqa: BLE001 - the main adapter still works
+                print(f"[adapters] could not load '{name}' from {path}: {type(exc).__name__}: {exc}", flush=True)
+
+    def _use_adapter(self, name: Optional[str]) -> str:
+        """Switch to ``name`` if it was loaded; returns the adapter now active."""
+        target = name if name in self.adapters else "default"
+        if self.adapters:
+            try:
+                self.model.set_adapter(target)  # type: ignore[attr-defined]
+            except Exception as exc:  # noqa: BLE001
+                print(f"[adapters] could not switch to '{target}': {exc}", flush=True)
+                return "default"
+        return target
 
     def _encode(self, messages: List[Message], thinking: Optional[bool] = None) -> Dict[str, Any]:
         return self.tokenizer.apply_chat_template(  # type: ignore[attr-defined]
@@ -266,10 +332,21 @@ class _BaseBackend:
         return output[0][prompt_len:]
 
     def _generate_with_guards(self, messages: List[Message], max_new_tokens: int, temperature: float,
-                              thinking: Optional[bool], extra: Optional[Dict[str, Any]] = None) -> str:
+                              opts: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> str:
         """Generate with the repeat guard; for Qwen with thinking on, think for at most ``LLM_THINK_BUDGET`` tokens,
         then close </think> and write the answer with the full ``max_new_tokens``."""
+        active = self._use_adapter(opts.get("adapter"))
+        try:
+            return self._guarded(messages, max_new_tokens, temperature, opts, extra, active)
+        finally:
+            if active != "default":
+                self._use_adapter(None)
+
+    def _guarded(self, messages: List[Message], max_new_tokens: int, temperature: float, opts: Dict[str, Any],
+                 extra: Optional[Dict[str, Any]], active: str) -> str:
         import torch
+
+        thinking, stop = opts.get("thinking"), opts.get("stop") or []
 
         tok = self.tokenizer  # type: ignore[attr-defined]
         device = self.model.device  # type: ignore[attr-defined]
@@ -279,6 +356,8 @@ class _BaseBackend:
         think = self.family == "qwen" and thinking_enabled(thinking)
         budget = int(os.getenv("LLM_THINK_BUDGET", "384")) if think else 0
         guards = [_repeat_guard(tok, prompt_len)] + ([_think_budget_guard(tok, prompt_len, budget)] if think else [])
+        if stop and not think:   # while thinking, a stop string in the reasoning must not end the reply
+            guards.append(_stop_guard(tok, prompt_len, stop))
         started = time.time()
         new = self._run(inputs, max_new_tokens + budget, temperature, guards, extra)
         text = tok.decode(new, skip_special_tokens=False)
@@ -289,11 +368,13 @@ class _BaseBackend:
             follow = {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
             if extra and "max_time" in extra:
                 extra = {**extra, "max_time": max(5.0, extra["max_time"] - (time.time() - started))}
-            answer = self._run(follow, max_new_tokens, temperature, [_repeat_guard(tok, ids.shape[1])], extra)
+            answer_guards = [_repeat_guard(tok, ids.shape[1])] + ([_stop_guard(tok, ids.shape[1], stop)] if stop else [])
+            answer = self._run(follow, max_new_tokens, temperature, answer_guards, extra)
             new = torch.cat([new, close[0], answer])
         secs = max(time.time() - started, 1e-6)
         self.last_stats = {"prompt_tokens": int(prompt_len), "new_tokens": int(len(new)), "seconds": round(secs, 2),
-                           "tokens_per_second": round(len(new) / secs, 2), "thinking": think}
+                           "tokens_per_second": round(len(new) / secs, 2), "thinking": think,
+                           "adapter": active}
         print(f"[gen] {self.last_stats}", flush=True)
         # Keep special tokens out, but <think> tags are normal text for Qwen and are stripped in generate().
         return tok.decode(new, skip_special_tokens=True).strip()
@@ -324,12 +405,12 @@ class UnslothBackend(_BaseBackend):
             # Qwen3.5 is a vision-language model: Unsloth may return a processor; the text tokenizer carries the
             # chat template that was saved with the adapter.
             self.tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
+        self._load_extra_adapters()
 
-    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float,
-                  thinking: Optional[bool] = None) -> str:
+    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float, opts: Dict[str, Any]) -> str:
         # Hard stop so one slow call can never hold the GPU for minutes and queue everything behind it.
         extra = {"use_cache": True, "max_time": float(os.getenv("LLM_MAX_GEN_SECONDS", "90"))}
-        return self._generate_with_guards(messages, max_new_tokens, temperature, thinking, extra)
+        return self._generate_with_guards(messages, max_new_tokens, temperature, opts, extra)
 
 
 class PeftBackend(_BaseBackend):
@@ -365,10 +446,10 @@ class PeftBackend(_BaseBackend):
             tok_source = self.path
         self.model.eval()
         self.tokenizer = AutoTokenizer.from_pretrained(tok_source, token=token)
+        self._load_extra_adapters()
 
-    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float,
-                  thinking: Optional[bool] = None) -> str:
-        return self._generate_with_guards(messages, max_new_tokens, temperature, thinking)
+    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float, opts: Dict[str, Any]) -> str:
+        return self._generate_with_guards(messages, max_new_tokens, temperature, opts)
 
 
 def load_backend(kind: Optional[str] = None) -> _BaseBackend:

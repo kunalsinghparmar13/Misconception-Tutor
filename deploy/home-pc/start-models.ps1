@@ -38,7 +38,7 @@ foreach ($port in 8001, 8002) {
 }
 
 # ---------------------------------------------------------------- start one model in its own window, with a restart loop
-function Start-Model($Title, $Adapter, $Port, $Name, $Token) {
+function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "") {
     $cmd = @"
 `$Host.UI.RawUI.WindowTitle = '$Title (port $Port)'
 Set-Location '$Root'
@@ -47,6 +47,7 @@ Set-Location '$Root'
 `$env:LLM_MODEL_NAME = '$Name'
 `$env:MODEL_SERVER_TOKEN = '$Token'
 `$env:LLM_LOAD_4BIT = '1'
+`$env:LLM_EXTRA_ADAPTERS = '$Extra'
 `$env:MODEL_MAX_QUEUE = '3'
 `$env:PYTHONUNBUFFERED = '1'
 while (`$true) {
@@ -77,7 +78,9 @@ function Wait-Ready($Port, $Title) {
 # Load one model at a time so they do not fight over GPU memory while loading.
 Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN
 Wait-Ready 8001 "Gemma"
-Start-Model "Humex Humo" "LLM\humex" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN
+# v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
+# (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
+Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex"
 Wait-Ready 8002 "Humex"
 
 # Let the Mac reach both ports over Tailscale / the LAN (needs an Administrator window; skipped otherwise).

@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 from . import grounding as gr
 from .backends import trim_run_on
 from . import humex_style as style
+from . import verdicts
 from .model_client import ModelClient
 from .prompts import HUMEX_COACH, HUMEX_FOCUS, HUMEX_HINT_LEVELS, HUMEX_REVIEWER
 
@@ -123,11 +124,9 @@ def _problem_text(history: List[Message], message: str) -> str:
     return "\n".join(learner + [message])
 
 
-def _reveals_value(text: str, value: Optional[str]) -> bool:
-    target = gr.parse_number(value or "")
-    if target is None:
-        return False
-    return any(n == target for n in gr.numbers_in(text))
+def _reveals_value(text: str, g: gr.Grounding) -> bool:
+    """Does the text state the verified answer? (numbers exactly; algebra answers by their written form)"""
+    return gr.reveals_answer(text, g)
 
 
 def is_coding(g: gr.Grounding, learner_text: str, subject: str = "") -> bool:
@@ -168,9 +167,9 @@ def check_reply(reply: str, g: gr.Grounding, learner_text: str, coding: bool = F
                 raw: Optional[str] = None) -> List[HumexCheck]:
     """Exact checks that do not trust the model. ``raw`` is the model's text before markdown was stripped."""
     checks: List[HumexCheck] = []
-    learner_has_it = g.student_correct is True or _reveals_value(learner_text, g.verified_answer)
+    learner_has_it = g.student_correct is True or _reveals_value(learner_text, g)
 
-    leak = bool(g.verified_answer) and not learner_has_it and _reveals_value(reply, g.verified_answer)
+    leak = bool(g.verified_answer) and not learner_has_it and _reveals_value(reply, g)
     checks.append(HumexCheck("no_answer_leak", not leak,
                              f"says the answer {g.verified_answer}" if leak else ""))
 
@@ -183,6 +182,10 @@ def check_reply(reply: str, g: gr.Grounding, learner_text: str, coding: bool = F
 
     asks = "?" in reply or "？" in reply
     checks.append(HumexCheck("asks_question", asks, "" if asks else "does not ask the learner a question"))
+
+    # Correct is correct: the reply must agree with the exact check on whether the learner is right.
+    problem = verdicts.contradiction(reply, g.student_correct)
+    checks.append(HumexCheck("matches_exact_check", not problem, problem))
 
     words = len(reply.split())
     checks.append(HumexCheck("short_for_voice", words <= MAX_SPOKEN_WORDS, f"{words} words" if words > MAX_SPOKEN_WORDS else ""))
@@ -205,13 +208,17 @@ def turn_focus(message: str, history: List[Message], g: gr.Grounding) -> str:
 
 
 def _blocking(checks: List[HumexCheck]) -> List[HumexCheck]:
-    """Leaks are never allowed through; the other checks are style and can be fixed by the reviewer."""
-    return [c for c in checks if not c.ok and c.name in {"no_answer_leak", "no_answer_phrase", "no_full_code"}]
+    """Leaks and verdicts that contradict the exact check are never allowed through; the rest is style the reviewer can fix."""
+    return [c for c in checks if not c.ok and c.name in {"no_answer_leak", "no_answer_phrase", "no_full_code",
+                                                          "matches_exact_check"}]
 
 
 def fallback_hint(g: gr.Grounding, language: str, coding: bool = False, problem: str = "") -> str:
     """A safe hint that cannot leak anything, used when every model reply leaked the answer or only repeated the question."""
     hi = language == "hi"
+    if g.student_correct is True:
+        return ("हाँ, यह सही है! तुमने यह कैसे निकाला, एक-एक कदम बताओगे?" if hi else
+                "Yes, that's right! Can you tell me, step by step, how you got it?")
     if not coding and ("%" in problem or "percent" in problem.lower()):
         return ("प्रतिशत का मतलब है 'सौ में से'। उस संख्या का 10% कितना होगा, और उससे आगे कैसे बढ़ोगे?" if hi else
                 "Percent means out of a hundred. What is 10% of that number, and how could you build up from there?")
@@ -256,10 +263,16 @@ def _spoken(text: str) -> str:
 
 def review_thinking() -> Optional[bool]:
     """HUMEX_REVIEW_THINKING=1 lets the reviewer think before its verdict. Off by default: the benchmark found it
-    catches only 4 of 10 leaks answer-only, but on the current GPU speed (~4 tokens/s) thinking adds up to ~90 s a
-    turn. Turn it on once the model is served faster (merged weights + vLLM)."""
+    catches only 4 of 10 leaks answer-only, but at the current GPU speed (~4 tokens/s) thinking adds up to ~90 s a
+    turn. Turn it on once replies are fast enough for a spoken turn."""
     value = os.getenv("HUMEX_REVIEW_THINKING")
     return None if value is None or not value.strip() else value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def review_adapter() -> Optional[str]:
+    """HUMEX_REVIEW_ADAPTER=solver: review with a different adapter on the same model server (LLM_EXTRA_ADAPTERS),
+    e.g. v4, which reasons better than v6. Unset: the server's main adapter (v6, trained on the review format)."""
+    return (os.getenv("HUMEX_REVIEW_ADAPTER") or "").strip() or None
 
 
 class HumexCoach:
@@ -300,7 +313,7 @@ class HumexCoach:
             review_res = self.client.chat(
                 [{"role": "system", "content": HUMEX_REVIEWER.format(language_rule=LANGUAGES[language])},
                  {"role": "user", "content": review_prompt}],
-                max_tokens=240, temperature=0.2, thinking=review_thinking())
+                max_tokens=240, temperature=0.2, thinking=review_thinking(), adapter=review_adapter())
             review = _parse_review(review_res.text)
         except Exception:  # noqa: BLE001 - the exact checks below still protect the learner
             review["issues"] = "model review unavailable"
