@@ -265,7 +265,9 @@ class ModelClient:
         messages: List[Message],
         max_tokens: int = 512,
         temperature: float = 0.2,
+        thinking: Optional[bool] = None,
     ) -> ChatResult:
+        """``thinking``: ask a Qwen model to reason before it answers (None = the server's default)."""
         started = time.time()
         mode = self.mode
         if mode == "none":
@@ -278,9 +280,9 @@ class ModelClient:
             except Exception as exc:  # noqa: BLE001
                 raise ModelUnavailable(f"Injected model failed: {exc}") from exc
         elif mode == "local":
-            text = self._chat_local(messages, max_tokens, temperature)
+            text = self._chat_local(messages, max_tokens, temperature, thinking)
         else:
-            text = self._chat_remote(messages, max_tokens, temperature)
+            text = self._chat_remote(messages, max_tokens, temperature, thinking)
         text = (text or "").strip()
         if not text:
             raise ModelUnavailable("The model returned an empty response.")
@@ -294,7 +296,8 @@ class ModelClient:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    def _chat_remote(self, messages: List[Message], max_tokens: int, temperature: float) -> str:
+    def _chat_remote(self, messages: List[Message], max_tokens: int, temperature: float,
+                     thinking: Optional[bool] = None) -> str:
         import requests
 
         payload = {
@@ -304,6 +307,8 @@ class ModelClient:
             "temperature": float(temperature),
             "stream": False,
         }
+        if thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
         last_error = "unknown error"
         waited = False
         attempt = 0
@@ -346,10 +351,12 @@ class ModelClient:
         log.warning("model server %s failed: %s", self.url, last_error)
         raise ModelUnavailable(f"Model server failed ({last_error}).")
 
-    def _chat_local(self, messages: List[Message], max_tokens: int, temperature: float) -> str:
+    def _chat_local(self, messages: List[Message], max_tokens: int, temperature: float,
+                    thinking: Optional[bool] = None) -> str:
         backend = self._ensure_local()
+        extra = {} if thinking is None else {"thinking": thinking}
         try:
-            return backend.generate(messages, max_new_tokens=max_tokens, temperature=temperature)
+            return backend.generate(messages, max_new_tokens=max_tokens, temperature=temperature, **extra)
         except Exception as exc:  # noqa: BLE001
             raise ModelUnavailable(f"Local generation failed: {type(exc).__name__}: {exc}") from exc
 

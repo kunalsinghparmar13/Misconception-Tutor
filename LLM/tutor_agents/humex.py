@@ -15,6 +15,7 @@ The exact answer is computed by ``grounding`` so the reviewer can catch leaks wi
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -253,6 +254,14 @@ def _spoken(text: str) -> str:
     return text.strip()
 
 
+def review_thinking() -> Optional[bool]:
+    """HUMEX_REVIEW_THINKING=1 lets the reviewer think before its verdict. Off by default: the benchmark found it
+    catches only 4 of 10 leaks answer-only, but on the current GPU speed (~4 tokens/s) thinking adds up to ~90 s a
+    turn. Turn it on once the model is served faster (merged weights + vLLM)."""
+    value = os.getenv("HUMEX_REVIEW_THINKING")
+    return None if value is None or not value.strip() else value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 class HumexCoach:
     """Runs coach -> reviewer -> safety net for one learner turn."""
 
@@ -291,7 +300,7 @@ class HumexCoach:
             review_res = self.client.chat(
                 [{"role": "system", "content": HUMEX_REVIEWER.format(language_rule=LANGUAGES[language])},
                  {"role": "user", "content": review_prompt}],
-                max_tokens=240, temperature=0.2)
+                max_tokens=240, temperature=0.2, thinking=review_thinking())
             review = _parse_review(review_res.text)
         except Exception:  # noqa: BLE001 - the exact checks below still protect the learner
             review["issues"] = "model review unavailable"

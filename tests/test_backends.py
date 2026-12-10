@@ -91,3 +91,33 @@ def test_generation_stops_at_the_end_of_turn_marker():
         def convert_tokens_to_ids(self, token):
             return {"<|im_end|>": 7, "<|endoftext|>": 2}.get(token, 0)
     assert b.stop_token_ids(Tok()) == [2, 7]
+
+
+@pytest.mark.parametrize("reply, kept", [
+    # Gemma's benchmark loops: the whole answer again, one line many times, one phrase inside a line
+    ("def add(a, b):\n    return a + b\n\ndef add(a, b):\n    return a + b\n", "def add(a, b):\n    return a + b"),
+    ("Could you walk me through your code?\nCould you walk me through your code?\n" * 3,
+     "Could you walk me through your code?"),
+    ("Answer: 42\nAnswer: 42\nAnswer: 42\nAnswer: 42", "Answer: 42"),
+    ("The answer is " + "very very very " * 6, "The answer is very very very"),
+])
+def test_cut_repeat_keeps_the_first_copy(reply, kept):
+    assert b.cut_repeat(reply) == kept
+
+
+@pytest.mark.parametrize("reply", [
+    "for i in range(3):\n    total += i\n    total += i\nreturn total",   # short repeated code lines are fine
+    "Step 1\n=====\nStep 2\n=====\n" + "-" * 60,
+    "```python\nprint(1)\n```\nThen:\n```python\nprint(2)\n```",
+    "What do you get when you multiply 3 by 4? And 3 by 5?",
+])
+def test_cut_repeat_leaves_normal_replies_alone(reply):
+    assert b.cut_repeat(reply) == reply.strip()
+
+
+def test_thinking_can_be_switched_per_request(monkeypatch):
+    assert b.template_kwargs("qwen") == {"enable_thinking": False}
+    assert b.template_kwargs("qwen", True) == {"enable_thinking": True}
+    monkeypatch.setenv("LLM_THINKING", "1")
+    assert b.template_kwargs("qwen", False) == {"enable_thinking": False}
+    assert b.template_kwargs("gemma", True) == {}

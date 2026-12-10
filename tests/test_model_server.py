@@ -80,3 +80,24 @@ def test_keepalive_mode_streams_padding_then_json(monkeypatch):
     raw = res.get_data(as_text=True)
     assert res.status_code == 200 and raw.startswith(" ") and len(raw) - len(raw.lstrip()) >= 2
     assert _json.loads(raw)["choices"][0]["message"]["content"] == "done"
+
+
+def test_thinking_switch_reaches_the_backend(monkeypatch):
+    from serve import model_server
+
+    seen = []
+
+    class Recorder:
+        name = "recorder"
+
+        def generate(self, messages, max_new_tokens=64, temperature=0.0, **extra):
+            seen.append(extra)
+            return "ok"
+
+    monkeypatch.setitem(model_server._state, "backend", Recorder())
+    monkeypatch.delenv("MODEL_SERVER_TOKEN", raising=False)
+    client = model_server.app.test_client()
+    assert chat(client).status_code == 200
+    assert chat(client, chat_template_kwargs={"enable_thinking": True}).status_code == 200
+    assert chat(client, chat_template_kwargs={"enable_thinking": "yes"}).status_code == 400
+    assert seen == [{}, {"thinking": True}]

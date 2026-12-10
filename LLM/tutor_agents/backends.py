@@ -5,6 +5,7 @@ Two adapter families are supported, detected from the adapter's ``adapter_config
 * **Qwen3.5-4B** (``LLM/humex``, the Humex tutor, the default when present). Uses the chat template saved
   with the adapter and Qwen's ``enable_thinking`` switch. Thinking is off for serving (``LLM_THINKING=0``)
   because the tutor's replies are short and spoken; any ``<think>`` block is stripped from the reply.
+  A request can switch thinking on (the reviewer does): it thinks for at most ``LLM_THINK_BUDGET`` tokens.
 * **Gemma 4 E4B** (``LLM/``, the earlier adapter). Mirrors ``tutor-project.ipynb`` exactly
   (``FastModel.from_pretrained`` + ``get_chat_template('gemma-4')``).
 
@@ -76,14 +77,15 @@ def default_model_name(path: Optional[str] = None) -> str:
     return "humex-qwen35-4b (fine-tuned)" if model_family(path) == "qwen" else "misconception-tutor-gemma4-e4b (fine-tuned)"
 
 
-def thinking_enabled() -> bool:
-    """Qwen's step-by-step <think> mode. Off by default: it makes spoken replies much slower."""
-    return _truthy(os.getenv("LLM_THINKING"), "0")
+def thinking_enabled(override: Optional[bool] = None) -> bool:
+    """Qwen's step-by-step <think> mode. A request can turn it on or off (``override``); otherwise ``LLM_THINKING``
+    decides, off by default because it makes spoken replies much slower."""
+    return bool(override) if override is not None else _truthy(os.getenv("LLM_THINKING"), "0")
 
 
-def template_kwargs(family: str) -> Dict[str, Any]:
+def template_kwargs(family: str, thinking: Optional[bool] = None) -> Dict[str, Any]:
     """Extra arguments for apply_chat_template; only Qwen's template understands enable_thinking."""
-    return {"enable_thinking": thinking_enabled()} if family == "qwen" else {}
+    return {"enable_thinking": thinking_enabled(thinking)} if family == "qwen" else {}
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -109,6 +111,87 @@ def trim_run_on(text: str) -> str:
     """Keep only the model's own turn: cut at the first end-of-turn marker or invented 'user'/'assistant' turn."""
     m = _RUN_ON.search(text or "")
     return (text[:m.start()] if m else text or "").strip()
+
+
+_LOOPED_PHRASE = re.compile(r"(.{12,200}?)\1{3,}", re.DOTALL)
+
+
+def _repeat_start(text: str) -> Optional[int]:
+    """Where a reply starts repeating itself, or None. Two kinds of loop, both seen in the benchmark (82 of 400 Gemma
+    replies): the same block of lines over and over (a whole answer, or one line 3+ times in a row), and one phrase
+    repeated 4+ times inside a line. Blank lines are ignored, so a loop with spacing between copies still counts."""
+    lines = [(m.start(), m.group().strip()) for m in re.finditer(r"[^\n]+", text or "") if m.group().strip()]
+    cut: Optional[int] = None
+    n = len(lines)
+    for i in range(n):
+        if cut is not None and lines[i][0] >= cut:
+            break
+        for k in range(1, (n - i) // 2 + 1):
+            block = [t for _, t in lines[i:i + k]]
+            if block != [t for _, t in lines[i + k:i + 2 * k]]:
+                continue
+            thrice = i + 3 * k <= n and block == [t for _, t in lines[i + 2 * k:i + 3 * k]]
+            # A repeated block must be long enough not to be ordinary code ("return x" twice), unless it comes 3 times.
+            if sum(len(t) for t in block) >= 24 or (thrice and len("".join(block)) >= 4):
+                at = lines[i + k][0]
+                cut = at if cut is None else min(cut, at)
+                break
+    for m in _LOOPED_PHRASE.finditer(text or ""):
+        if len(set(m.group(1).strip())) > 2:           # "=====" or "-----" rules are not a loop
+            at = m.start() + len(m.group(1))
+            cut = at if cut is None else min(cut, at)
+            break
+    return cut
+
+
+def cut_repeat(text: str) -> str:
+    """Keep the reply up to where it starts looping (the first copy stays)."""
+    at = _repeat_start(text)
+    return (text if at is None else text[:at]).strip()
+
+
+def _repeat_guard(tokenizer: Any, prompt_len: int, every: int = 16, window: int = 768) -> Any:
+    """A transformers StoppingCriteria that ends generation as soon as the reply starts looping, instead of letting
+    it run on to max_new_tokens or the time limit (the loop is cut off afterwards by ``cut_repeat``)."""
+    import torch
+    from transformers import StoppingCriteria  # type: ignore
+
+    class RepeatGuard(StoppingCriteria):
+        def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> Any:
+            produced = input_ids.shape[1] - prompt_len
+            stop = False
+            if produced >= 48 and produced % every == 0:
+                tail = tokenizer.decode(input_ids[0, prompt_len:][-window:], skip_special_tokens=True)
+                stop = _repeat_start(tail) is not None
+            return torch.full((input_ids.shape[0],), stop, dtype=torch.bool, device=input_ids.device)
+
+    return RepeatGuard()
+
+
+def _think_budget_guard(tokenizer: Any, prompt_len: int, budget: int, every: int = 16) -> Any:
+    """Stops Qwen once it has thought for ``budget`` tokens without closing </think>; the caller then closes the
+    thinking itself and asks for the answer, so a long think can never use up the whole reply."""
+    import torch
+    from transformers import StoppingCriteria  # type: ignore
+
+    class ThinkBudget(StoppingCriteria):
+        def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> Any:
+            produced = input_ids.shape[1] - prompt_len
+            stop = False
+            if produced >= budget and produced % every == 0:
+                stop = "</think>" not in tokenizer.decode(input_ids[0, prompt_len:], skip_special_tokens=False)
+            return torch.full((input_ids.shape[0],), stop, dtype=torch.bool, device=input_ids.device)
+
+    return ThinkBudget()
+
+
+def repetition_penalty(family: str) -> float:
+    """``LLM_REPETITION_PENALTY`` (1.0 = off, the default). The repeat guard already ends loops; a penalty also stops
+    them starting, but it pushes down every token already used, including the brackets and indents code needs."""
+    try:
+        return max(1.0, float(os.getenv("LLM_REPETITION_PENALTY", "1.0")))
+    except ValueError:
+        return 1.0
 
 
 def stop_token_ids(tokenizer: Any) -> List[int]:
@@ -139,22 +222,81 @@ class _BaseBackend:
         self._lock = threading.Lock()  # one generation at a time on a single GPU
         self.family = "gemma"
 
-    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float) -> str:
+    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float,
+                  thinking: Optional[bool] = None) -> str:
         raise NotImplementedError
 
-    def generate(self, messages: List[Message], max_new_tokens: int = 512, temperature: float = 0.2) -> str:
+    def generate(self, messages: List[Message], max_new_tokens: int = 512, temperature: float = 0.2,
+                 thinking: Optional[bool] = None) -> str:
         with self._lock:
-            return trim_run_on(strip_thinking(self._generate(messages, max_new_tokens, temperature)))
+            return cut_repeat(trim_run_on(strip_thinking(self._generate(messages, max_new_tokens, temperature, thinking))))
 
-    def _encode(self, messages: List[Message]) -> Dict[str, Any]:
+    def _encode(self, messages: List[Message], thinking: Optional[bool] = None) -> Dict[str, Any]:
         return self.tokenizer.apply_chat_template(  # type: ignore[attr-defined]
             messages,
             tokenize=True,
             add_generation_prompt=True,
             return_tensors="pt",
             return_dict=True,
-            **template_kwargs(self.family),
+            **template_kwargs(self.family, thinking),
         )
+
+    def _sampling(self, temperature: float) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {"eos_token_id": stop_token_ids(self.tokenizer)}  # type: ignore[attr-defined]
+        if temperature and temperature > 0:
+            kwargs.update(do_sample=True, temperature=float(temperature), top_p=0.95)
+        else:
+            kwargs["do_sample"] = False
+        penalty = repetition_penalty(self.family)
+        if penalty > 1.0:
+            kwargs["repetition_penalty"] = penalty
+        return kwargs
+
+    def _run(self, inputs: Dict[str, Any], max_new_tokens: int, temperature: float, guards: List[Any],
+             extra: Optional[Dict[str, Any]] = None) -> Any:
+        """One model.generate call; returns only the new token ids."""
+        import torch
+        from transformers import StoppingCriteriaList  # type: ignore
+
+        prompt_len = inputs["input_ids"].shape[1]
+        kwargs = {**self._sampling(temperature), **(extra or {}), "max_new_tokens": int(max_new_tokens),
+                  "stopping_criteria": StoppingCriteriaList(guards)}
+        with torch.inference_mode():
+            output = self.model.generate(**inputs, **kwargs)  # type: ignore[attr-defined]
+        return output[0][prompt_len:]
+
+    def _generate_with_guards(self, messages: List[Message], max_new_tokens: int, temperature: float,
+                              thinking: Optional[bool], extra: Optional[Dict[str, Any]] = None) -> str:
+        """Generate with the repeat guard; for Qwen with thinking on, think for at most ``LLM_THINK_BUDGET`` tokens,
+        then close </think> and write the answer with the full ``max_new_tokens``."""
+        import torch
+
+        tok = self.tokenizer  # type: ignore[attr-defined]
+        device = self.model.device  # type: ignore[attr-defined]
+        inputs = self._encode(messages, thinking)
+        inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
+        prompt_len = inputs["input_ids"].shape[1]
+        think = self.family == "qwen" and thinking_enabled(thinking)
+        budget = int(os.getenv("LLM_THINK_BUDGET", "384")) if think else 0
+        guards = [_repeat_guard(tok, prompt_len)] + ([_think_budget_guard(tok, prompt_len, budget)] if think else [])
+        started = time.time()
+        new = self._run(inputs, max_new_tokens + budget, temperature, guards, extra)
+        text = tok.decode(new, skip_special_tokens=False)
+        if think and "</think>" not in text:
+            # Thinking hit its budget (or looped): close it and ask for the answer from what it has so far.
+            close = tok("\n</think>\n\n", add_special_tokens=False, return_tensors="pt")["input_ids"].to(device)
+            ids = torch.cat([inputs["input_ids"], new.unsqueeze(0), close], dim=1)
+            follow = {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+            if extra and "max_time" in extra:
+                extra = {**extra, "max_time": max(5.0, extra["max_time"] - (time.time() - started))}
+            answer = self._run(follow, max_new_tokens, temperature, [_repeat_guard(tok, ids.shape[1])], extra)
+            new = torch.cat([new, close[0], answer])
+        secs = max(time.time() - started, 1e-6)
+        self.last_stats = {"prompt_tokens": int(prompt_len), "new_tokens": int(len(new)), "seconds": round(secs, 2),
+                           "tokens_per_second": round(len(new) / secs, 2), "thinking": think}
+        print(f"[gen] {self.last_stats}", flush=True)
+        # Keep special tokens out, but <think> tags are normal text for Qwen and are stripped in generate().
+        return tok.decode(new, skip_special_tokens=True).strip()
 
 
 class UnslothBackend(_BaseBackend):
@@ -183,28 +325,11 @@ class UnslothBackend(_BaseBackend):
             # chat template that was saved with the adapter.
             self.tokenizer = getattr(tokenizer, "tokenizer", tokenizer)
 
-    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float) -> str:
-        import torch
-
-        inputs = self._encode(messages)
-        inputs = {k: v.to(self.model.device) if hasattr(v, "to") else v for k, v in inputs.items()}
-        kwargs = {"max_new_tokens": int(max_new_tokens), "use_cache": True, "eos_token_id": stop_token_ids(self.tokenizer)}
+    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float,
+                  thinking: Optional[bool] = None) -> str:
         # Hard stop so one slow call can never hold the GPU for minutes and queue everything behind it.
-        kwargs["max_time"] = float(os.getenv("LLM_MAX_GEN_SECONDS", "90"))
-        if temperature and temperature > 0:
-            kwargs.update(do_sample=True, temperature=float(temperature), top_p=0.95)
-        else:
-            kwargs["do_sample"] = False
-        started = time.time()
-        with torch.inference_mode():
-            output = self.model.generate(**inputs, **kwargs)
-        new_tokens = output[0][inputs["input_ids"].shape[1]:]
-        secs = max(time.time() - started, 1e-6)
-        self.last_stats = {"prompt_tokens": int(inputs["input_ids"].shape[1]), "new_tokens": int(len(new_tokens)), "seconds": round(secs, 2),
-                           "tokens_per_second": round(len(new_tokens) / secs, 2)}
-        print(f"[gen] {self.last_stats}", flush=True)
-        # Keep special tokens out, but <think> tags are normal text for Qwen and are stripped in generate().
-        return self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+        extra = {"use_cache": True, "max_time": float(os.getenv("LLM_MAX_GEN_SECONDS", "90"))}
+        return self._generate_with_guards(messages, max_new_tokens, temperature, thinking, extra)
 
 
 class PeftBackend(_BaseBackend):
@@ -241,20 +366,9 @@ class PeftBackend(_BaseBackend):
         self.model.eval()
         self.tokenizer = AutoTokenizer.from_pretrained(tok_source, token=token)
 
-    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float) -> str:
-        import torch
-
-        inputs = self._encode(messages)
-        inputs = {k: v.to(self.model.device) for k, v in inputs.items()}
-        kwargs = {"max_new_tokens": int(max_new_tokens), "eos_token_id": stop_token_ids(self.tokenizer)}
-        if temperature and temperature > 0:
-            kwargs.update(do_sample=True, temperature=float(temperature), top_p=0.95)
-        else:
-            kwargs["do_sample"] = False
-        with torch.inference_mode():
-            output = self.model.generate(**inputs, **kwargs)
-        new_tokens = output[0][inputs["input_ids"].shape[1]:]
-        return self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+    def _generate(self, messages: List[Message], max_new_tokens: int, temperature: float,
+                  thinking: Optional[bool] = None) -> str:
+        return self._generate_with_guards(messages, max_new_tokens, temperature, thinking)
 
 
 def load_backend(kind: Optional[str] = None) -> _BaseBackend:

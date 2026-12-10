@@ -16,7 +16,10 @@ Endpoints
 Environment
     MODEL_SERVER_TOKEN   if set, /v1/* require ``Authorization: Bearer <token>``
     LLM_ADAPTER_PATH     adapter folder or Hugging Face repo id (default: ``LLM/humex``, else ``LLM/``)
-    LLM_THINKING=1       let Qwen think step by step before replying (slower; off by default)
+    LLM_THINKING=1       let Qwen think step by step before replying (slower; off by default). One request can
+                         also ask for it: ``"chat_template_kwargs": {"enable_thinking": true}`` (same field as vLLM)
+    LLM_THINK_BUDGET     most tokens Qwen may think before it must answer (default 384)
+    LLM_REPETITION_PENALTY  1.0 = off (default); replies that loop are always stopped and cut anyway
     LLM_GEN_BACKEND      ``unsloth`` (default, same stack as tutor-project.ipynb) or ``peft``
     MODEL_BACKEND=stub   skip loading; answer with a fixed string (to test networking only)
     PORT                 default 8001
@@ -67,7 +70,8 @@ def model_name() -> str:
 class _StubBackend:
     name = "stub"
 
-    def generate(self, messages: List[Dict[str, str]], max_new_tokens: int = 64, temperature: float = 0.0) -> str:
+    def generate(self, messages: List[Dict[str, str]], max_new_tokens: int = 64, temperature: float = 0.0,
+                 thinking: Optional[bool] = None) -> str:
         return "stub reply: the model server is reachable, but no model is loaded (MODEL_BACKEND=stub)."
 
 
@@ -150,7 +154,11 @@ def _validate(payload: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
         temperature = max(0.0, min(float(payload.get("temperature", 0.2)), 1.5))
     except (TypeError, ValueError):
         return None, "max_tokens must be an integer and temperature a number."
-    return {"messages": clean, "max_tokens": max_tokens, "temperature": temperature}, None
+    kwargs = payload.get("chat_template_kwargs")
+    thinking = kwargs.get("enable_thinking") if isinstance(kwargs, dict) else payload.get("enable_thinking")
+    if thinking is not None and not isinstance(thinking, bool):
+        return None, "enable_thinking must be true or false."
+    return {"messages": clean, "max_tokens": max_tokens, "temperature": temperature, "thinking": thinking}, None
 
 
 @app.get("/health")
@@ -207,7 +215,9 @@ def chat_completions():
         global _waiting
         try:
             with _gen_lock:  # the others wait here, in order, instead of sharing the GPU
-                text = backend.generate(params["messages"], max_new_tokens=params["max_tokens"], temperature=params["temperature"])
+                extra = {} if params["thinking"] is None else {"thinking": params["thinking"]}
+                text = backend.generate(params["messages"], max_new_tokens=params["max_tokens"],
+                                        temperature=params["temperature"], **extra)
         except Exception as exc:  # noqa: BLE001
             message = f"{type(exc).__name__}: {exc}"
             if "CUDA error" in message:
