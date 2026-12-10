@@ -30,6 +30,34 @@ def first_python_block(text: str) -> Optional[str]:
     return None
 
 
+_CODE_START = re.compile(r"^(def |class |import |from \S+ import |for |while |if |try:|with |print\(|return |@|[A-Za-z_][\w.]*(\[[^\]]*\])?\s*(=|\+=|-=|\*=)|[A-Za-z_][\w.]*\()")
+
+
+def unfenced_python(text: str) -> Optional[str]:
+    """Code a model wrote without a ``` fence (Gemma does this often): the longest run of lines that Python can
+    parse and that starts like code. Prose lines never parse, so they are left out. None if there is none."""
+    import ast
+
+    if not text or "```" in text:
+        return None
+    lines = text.splitlines()[:150]
+    best: Optional[str] = None
+    starts = [i for i, line in enumerate(lines) if _CODE_START.match(line) and line.strip()][:15]  # bounded work
+    for i in starts:
+        for j in range(len(lines), i, -1):  # longest first
+            chunk = "\n".join(lines[i:j]).strip()
+            if best and len(chunk) <= len(best):
+                break
+            try:
+                ast.parse(chunk)
+            except (SyntaxError, ValueError):
+                continue
+            if "\n" in chunk or chunk.startswith(("def ", "class ", "print(")):
+                best = chunk
+            break
+    return best
+
+
 def strip_code_blocks(text: str) -> str:
     return _FENCE.sub("", text).strip()
 
@@ -74,6 +102,17 @@ def split_sections(text: str, headings: Dict[str, Sequence[str]]) -> Dict[str, s
         else:
             sections.setdefault(current, []).append(line)
     return {k: "\n".join(v).strip() for k, v in sections.items() if "\n".join(v).strip()}
+
+
+def find_last_field(text: str, labels: Sequence[str]) -> Optional[str]:
+    """Like find_field, but the LAST matching line: a model that guesses early and then works it out
+    ("Final answer: 12 ... Final answer: 10") means the later one."""
+    found = None
+    for line in (text or "").splitlines():
+        value = find_field(line, labels)
+        if value is not None:
+            found = value
+    return found
 
 
 def find_field(text: str, labels: Sequence[str]) -> Optional[str]:

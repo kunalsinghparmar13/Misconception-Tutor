@@ -97,6 +97,21 @@ def _ev(event: str, **kw: Any) -> Dict[str, Any]:
     return {"event": event, **kw}
 
 
+def code_model_client(main: ModelClient) -> Optional[ModelClient]:
+    """The model the solver uses for Python questions. TUTOR_CODE_MODEL=humex (the default when Humo has its
+    own server, HUMEX_MODEL_URL) sends them to Humex, which wrote working code 3x as often as Gemma in the
+    benchmarks; TUTOR_CODE_MODEL=main keeps everything on the main model. Tests inject their own client."""
+    choice = os.getenv("TUTOR_CODE_MODEL", "humex").strip().lower()
+    if choice != "humex" or main.mode == "injected" or not os.getenv("HUMEX_MODEL_URL", "").strip():
+        return None
+    try:
+        from backend.humex.model import get_client
+    except Exception:  # noqa: BLE001  (the tutor package also runs without the backend)
+        return None
+    client = get_client()
+    return None if client is main else client
+
+
 class TutorPipeline:
     def __init__(
         self,
@@ -112,7 +127,8 @@ class TutorPipeline:
         self._cache_on = os.getenv("TUTOR_CACHE", "1").strip().lower() not in {"0", "false", "no", "off"}
         self._cache: OrderedDict = OrderedDict()
         self.explainer = ExplainerAgent(self.client)
-        self.solver = SolverAgent(self.client)
+        self.solver = SolverAgent(self.client, code_client=code_model_client(self.client),
+                                  check_retry=self.max_revisions == 0)
         self.practice = PracticeAgent(self.client)
         self.reviewer = ReviewerAgent(self.client)
         self.graph = build_tutor_graph(self)

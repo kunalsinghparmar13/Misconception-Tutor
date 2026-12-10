@@ -124,3 +124,76 @@ def test_server_passes_stop_and_adapter(monkeypatch):
     assert web.post("/v1/chat/completions", json={**body, "stop": "\n\n", "adapter": "solver"}).status_code == 200
     assert web.post("/v1/chat/completions", json={**body, "stop": [1]}).status_code == 400
     assert seen == [{"stop": ["\n\n"], "adapter": "solver"}]
+
+
+# ---------------------------------------------------------------- accuracy steps: unfenced code, check-and-retry, routing
+def test_unfenced_python_finds_code_without_a_fence():
+    from tutor_agents.parsing import unfenced_python
+
+    reply = "Corrected code:\ndef add(a, b):\n    return a + b\n\nprint(add(2, 3))\n\nWhat changed: return instead of print."
+    code = unfenced_python(reply)
+    assert code is not None and code.startswith("def add") and "print(add(2, 3))" in code
+    assert "What changed" not in code
+    assert unfenced_python("The answer is that you forgot a colon. Try again!") is None
+    assert unfenced_python("```python\nx = 1\n```") is None  # fenced code is the normal parser's job
+
+
+class _Scripted:
+    """A fake model client that returns the given replies in order and records the prompts."""
+
+    mode = "injected"
+    configured = True
+
+    def __init__(self, *replies):
+        self.replies, self.prompts = list(replies), []
+
+    def chat(self, messages, **kw):
+        from tutor_agents.model_client import ChatResult
+
+        self.prompts.append(messages[-1]["content"])
+        return ChatResult(text=self.replies.pop(0), model="fake", seconds=1.0, backend="fake")
+
+
+def _grounding(**kw):
+    from tutor_agents import grounding as gr
+
+    return gr.Grounding(**kw)
+
+
+def test_solver_retries_once_when_the_exact_check_disagrees():
+    from tutor_agents.agents import SolverAgent
+
+    client = _Scripted("Final answer: 7\nSteps:\n1. guess", "Final answer: 6\nSteps:\n1. 2*3")
+    sol = SolverAgent(client, check_retry=True).run("what is 2*3", _grounding(verified_answer="6", kind="arithmetic"))
+    assert sol.final_answer == "6" and len(client.prompts) == 2
+    assert "does not match the exact calculation" in client.prompts[1]
+
+
+def test_solver_does_not_retry_when_the_answer_checks_out():
+    from tutor_agents.agents import SolverAgent
+
+    client = _Scripted("Final answer: 6\nSteps:\n1. 2*3")
+    SolverAgent(client, check_retry=True).run("what is 2*3", _grounding(verified_answer="6", kind="arithmetic"))
+    assert len(client.prompts) == 1
+
+
+def test_solver_sends_code_to_the_code_client():
+    from tutor_agents.agents import SolverAgent
+
+    main, coder = _Scripted(), _Scripted("Corrected code:\n```python\nprint(1)\n```")
+    g = _grounding(kind="python")
+    sol = SolverAgent(main, code_client=coder).run("fix my code", g)
+    assert sol.code.strip() == "print(1)" and main.prompts == [] and len(coder.prompts) == 1
+
+
+def test_solver_takes_the_last_final_answer_and_asks_for_steps_first():
+    from tutor_agents import prompts
+    from tutor_agents.agents import SolverAgent
+    from tutor_agents.parsing import find_last_field
+
+    assert find_last_field("Final answer: 12.0\nSteps:\n1. 6 + 4 = 10\nFinal answer: 10", ["final answer"]) == "10"
+    assert prompts.SOLVER_MATH.index("Steps:") < prompts.SOLVER_MATH.index("Final answer:")
+    client = _Scripted("Steps:\n1. 2*3 = 6\nFinal answer: 6\nCheck: 6/3 = 2")
+    sol = SolverAgent(client).run("what is 2*3", _grounding(verified_answer="6", kind="arithmetic"))
+    assert sol.final_answer == "6" and "2*3 = 6" in sol.steps and "Final answer" not in sol.steps
+    assert client.prompts[0].index("'Steps:'") < client.prompts[0].index("'Final answer:'")

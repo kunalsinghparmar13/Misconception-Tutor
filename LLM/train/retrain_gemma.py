@@ -15,7 +15,8 @@ replies), ignores format instructions, and calls correct work wrong. This recipe
 Kaggle inputs (attach as datasets; NEVER attach misconception-tutor-secrets):
   1. a dataset with llm_train.jsonl              (the original tutor training data)
   2. a dataset with the skill data folder        (correct_is_correct.jsonl, code_tracing.jsonl)
-  3. optional: user_training.jsonl               (scripts/export_user_training_data.py)
+  3. optional: verified_gemma.jsonl              (build_verified_data.py: Gemma's own answers that passed exact checks)
+  4. optional: user_training.jsonl               (scripts/export_user_training_data.py)
 Then:
   !git clone --depth 1 https://github.com/kunalsinghparmar13/Misconception-Tutor.git /kaggle/working/app
   !pip install -q unsloth
@@ -24,7 +25,7 @@ Then:
 Output: /kaggle/working/gemma-tutor-v2-<date>/ (+ .zip) with run_info.json. Before serving it, pass the release gate
 (LLM/eval/benchmarks_20/gate.py) against the current adapter's results.
 Settings (env): EPOCHS (2), LEARNING_RATE (1e-4), LORA_R (16), MAX_SEQ (1536), GENERAL_SHARE (0.25),
-EVAL_FRACTION (0.05), EVAL_STEPS (100), EARLY_STOP (3), MAX_TUTOR_ROWS (0 = all), SEED (42), SMOKE_TEST (0).
+EVAL_FRACTION (0.05), EVAL_STEPS (100), EARLY_STOP (3), MAX_TUTOR_ROWS (0 = all), SKILL_RATIO (0.6), SEED (42), SMOKE_TEST (0).
 """
 
 from __future__ import annotations
@@ -51,11 +52,12 @@ EVAL_FRACTION = float(os.getenv("EVAL_FRACTION", "0.05"))
 EVAL_STEPS = int(os.getenv("EVAL_STEPS", "100"))
 EARLY_STOP = int(os.getenv("EARLY_STOP", "3"))
 MAX_TUTOR_ROWS = int(os.getenv("MAX_TUTOR_ROWS", "0"))
+SKILL_RATIO = float(os.getenv("SKILL_RATIO", "0.6"))  # skill rows at most 60% of the tutor rows
 SEED = int(os.getenv("SEED", "42"))
 SMOKE_TEST = os.getenv("SMOKE_TEST", "0") == "1"
 END_OF_TURN = "<turn|>"
 SOLVER_SYSTEM = ("You are part of Misconception Tutor. YOUR JOB: give the correct answer to the maths problem, with "
-                 "the steps. Start with 'Final answer:', then 'Steps:' as a numbered list.")
+                 "the steps. Write 'Steps:' as a numbered list first, then 'Final answer:' on its own line.")
 
 
 def find_all(pattern: str) -> list:
@@ -90,7 +92,7 @@ def general_rows(n: int, rng: random.Random) -> list:
     for r in gsm:
         steps, final = r["answer"].split("####")
         lines = [re.sub(r"<<.*?>>", "", s).strip() for s in steps.strip().splitlines() if s.strip()]
-        reply = f"Final answer: {final.strip()}\nSteps:\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(lines, 1))
+        reply = "Steps:\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(lines, 1)) + f"\nFinal answer: {final.strip()}"
         rows.append({"messages": [{"role": "system", "content": SOLVER_SYSTEM},
                                   {"role": "user", "content": f"Problem: {r['question']}"},
                                   {"role": "assistant", "content": reply}]})
@@ -107,13 +109,19 @@ def build(rng: random.Random):
     if MAX_TUTOR_ROWS:
         tutor = tutor[:MAX_TUTOR_ROWS]
     skills = [r for p in find_all("correct_is_correct.jsonl") + find_all("code_tracing.jsonl") for r in load_jsonl(p) if valid(r)]
+    rng.shuffle(skills)
+    skills = skills[:int(len(tutor) * SKILL_RATIO)]  # so the exact-label drills never outweigh the tutor style
+    # The model's own answers that passed an exact check (build_verified_data.py): right answers in its own words.
+    verified = [{"messages": r["messages"]} for p in find_all("verified_gemma*.jsonl") for r in load_jsonl(p)
+                if valid({"messages": r["messages"]})]
     learners = [r for p in find_all("user_training*.jsonl") for r in load_jsonl(p) if valid(r)]
-    own = tutor + skills + learners
+    own = tutor + skills + verified + learners
     general = general_rows(int(len(own) * GENERAL_SHARE / (1 - GENERAL_SHARE)), rng)
     rows = own + general
     rng.shuffle(rows)
     n_eval = max(20, int(len(rows) * EVAL_FRACTION))
-    counts = {"tutor": len(tutor), "skills": len(skills), "learners": len(learners), "general": len(general),
+    counts = {"tutor": len(tutor), "skills": len(skills), "verified": len(verified), "learners": len(learners),
+              "general": len(general),
               "eval": n_eval}
     print("Rows:", counts, flush=True)
     return rows[n_eval:], rows[:n_eval], counts
@@ -163,7 +171,7 @@ def main() -> None:
     args = SFTConfig(
         output_dir=str(WORK / "retrain_outputs"),
         dataset_text_field="text",
-        max_seq_length=MAX_SEQ,
+        max_length=MAX_SEQ,  # TRL renamed max_seq_length -> max_length (late 2026)
         per_device_train_batch_size=2,
         gradient_accumulation_steps=4,
         num_train_epochs=EPOCHS,

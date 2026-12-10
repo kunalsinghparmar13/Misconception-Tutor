@@ -21,3 +21,5 @@ LLM/data/user_training*.jsonl
 # Home GPU PC model tokens (start-models.ps1)
 deploy/home-pc/tokens.local
 model-tokens.txt
+deploy/home-pc/logs/
+deploy/home-pc/models.pids

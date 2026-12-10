@@ -110,12 +110,14 @@ class Agent:
         if fast_mode() and self.name in FAST_TOKENS:
             self.max_tokens = min(self.max_tokens, FAST_TOKENS[self.name])
 
-    def _ask(self, system: str, user: str) -> ChatResult:
+    def _ask(self, system: str, user: str, client: Optional[ModelClient] = None) -> ChatResult:
         extra = {}
         thinking = env_flag("LLM_SOLVE_THINKING") if self.solves else None
         if thinking is not None:
             extra["thinking"] = thinking
-        return self.client.chat(
+        if client is not None and os.getenv("TUTOR_CODE_ADAPTER"):  # e.g. "solver" = Humex v4, once the PC loads it
+            extra["adapter"] = os.environ["TUTOR_CODE_ADAPTER"]
+        return (client or self.client).chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             max_tokens=self.max_tokens,
             temperature=self.temperature,
@@ -165,7 +167,46 @@ class SolverAgent(Agent):
     max_tokens = 600
     temperature = 0.1
 
+    def __init__(self, client: ModelClient, code_client: Optional[ModelClient] = None, check_retry: bool = False) -> None:
+        super().__init__(client)
+        # The pipeline turns this on only when its review loop is off (fast mode), so wrong answers are never
+        # retried twice over.
+        self.check_retry = check_retry
+        # Benchmarks (Dec 2026): Humex writes working Python 3x as often as Gemma (30% vs 10%); Gemma is
+        # better at maths (64% vs 50%). So code questions go to code_client when the app has one.
+        self.code_client = code_client
+
     def run(self, question: str, grounding: gr.Grounding, feedback: Optional[List[str]] = None) -> Solution:
+        solution = self._attempt(question, grounding, feedback)
+        # Check, then retry once: a crash or an answer that disagrees with the exact check is fed back as
+        # the reason. Cheap, because it only costs a second call when a machine check actually failed.
+        problem = self.machine_problem(solution, grounding)
+        if problem and self.check_retry and not feedback and env_flag("SOLVER_CHECK_RETRY") is not False:
+            retry = self._attempt(question, grounding, [problem])
+            if self.machine_problem(retry, grounding) is None:
+                retry.seconds += solution.seconds
+                return retry
+        return solution
+
+    @staticmethod
+    def machine_problem(solution: Solution, grounding: gr.Grounding) -> Optional[str]:
+        """What an exact check says is wrong with ``solution`` (None = nothing found, or nothing checkable)."""
+        if solution.kind == "code":
+            if not solution.code:
+                return "Your reply had no Python code. Give the complete corrected program."
+            run = solution.run
+            if run and not run.get("success"):
+                where = f" on line {run.get('line')}" if run.get("line") else ""
+                return (f"Running your code raised {run.get('error_type')}{where}: "
+                        f"{str(run.get('error_message'))[:200]}. Fix it.")
+            return None
+        if grounding.verified_answer and solution.final_answer:
+            if gr.same_answer(grounding.verified_answer, solution.final_answer, grounding.kind) is False:
+                return (f"Your final answer {solution.final_answer!r} does not match the exact calculation "
+                        f"({grounding.verified_answer}). Solve it again carefully.")
+        return None
+
+    def _attempt(self, question: str, grounding: gr.Grounding, feedback: Optional[List[str]]) -> Solution:
         is_code = grounding.is_code
         system = prompts.SOLVER_CODE if is_code else prompts.SOLVER_MATH
         # The adapter was fine-tuned to answer learners Socratically, so a learner's chatty message
@@ -181,7 +222,8 @@ class SolverAgent(Agent):
             problem = grounding.expression or question
             user = (
                 "Task: solve this maths problem yourself and show the steps. Do not ask the learner anything. "
-                "Start your reply with 'Final answer:', then 'Steps:' as a numbered list, then 'Check:'.\n\n"
+                "Start with 'Steps:' as a numbered list and work it out, then write 'Final answer:' on its own "
+                "line, then 'Check:'.\n\n"
                 f"Problem: {problem}\n"
             )
             if grounding.expression and grounding.expression != question:
@@ -190,14 +232,15 @@ class SolverAgent(Agent):
             user += f"\n{grounding.facts_block()}\n"
         if feedback:
             user += "\nA reviewer found problems with your previous attempt. Fix them:\n" + "\n".join(f"- {f}" for f in feedback) + "\n"
-        res = self._ask(system, user)
+        res = self._ask(system, user, self.code_client if is_code else None)
         if is_code:
-            code = parsing.first_python_block(res.text)
+            code = parsing.first_python_block(res.text) or parsing.unfenced_python(res.text)
             changed = parsing.find_field(res.text, ["what changed"]) or ""
             run = gr.run_code(code) if code else None
             return Solution("code", res.text, None, "", code, changed, run, res.model, res.seconds)
-        final = parsing.find_field(res.text, ["final answer", "answer"])
-        sections = parsing.split_sections(res.text, {"steps": ["steps", "solution steps"], "check": ["check"]})
+        final = parsing.find_last_field(res.text, ["final answer"]) or parsing.find_field(res.text, ["answer"])
+        sections = parsing.split_sections(res.text, {"steps": ["steps", "solution steps"], "final": ["final answer"],
+                                                     "check": ["check"]})
         return Solution("math", res.text, final, sections.get("steps", ""), None, "", None, res.model, res.seconds)
 
 

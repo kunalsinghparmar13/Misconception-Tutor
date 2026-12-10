@@ -1,14 +1,20 @@
-# Start both fine-tuned models on this Windows GPU PC, each in its own window, restarting itself if it crashes.
+# Start both fine-tuned models on this Windows GPU PC in the background, each restarting itself if it crashes.
+# They keep running after you close this terminal: there are no windows to close. Output goes to
+# deploy\home-pc\logs\gemma.log and humex.log.
 #
 #   cd <Misconception-Tutor folder>
 #   git pull
-#   powershell -ExecutionPolicy Bypass -File deploy\home-pc\start-models.ps1
+#   powershell -ExecutionPolicy Bypass -File deploy\home-pc\start-models.ps1            # background
+#   powershell -ExecutionPolicy Bypass -File deploy\home-pc\start-models.ps1 -Visible   # old way: two windows
+#   powershell -ExecutionPolicy Bypass -File deploy\home-pc\stop-models.ps1
+#   powershell -ExecutionPolicy Bypass -File deploy\home-pc\install-autostart.ps1      # start at every sign-in
 #
 # The first time it asks for the two tokens (the same values as LLM_BACKEND_TOKEN and HUMEX_MODEL_TOKEN in the app's
 # .env) and saves them in deploy\home-pc\tokens.local, which git ignores. Later runs reuse them.
 #
 #   Gemma-4 E4B + LLM\        main tutor   port 8001
 #   Qwen3.5-4B  + LLM\humex   Humo         port 8002
+param([switch]$Visible)
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $Root
@@ -31,14 +37,21 @@ if (-not $Python) { $Python = "python" }
 $Python = if ($Python -eq "python") { "python" } else { (Resolve-Path $Python).Path }
 Write-Host "Using Python: $Python"
 
-# ---------------------------------------------------------------- stop old servers on these ports
+# ---------------------------------------------------------------- stop old servers (and their restart loops)
+$PidFile = Join-Path $PSScriptRoot "models.pids"
+if (Test-Path $PidFile) {
+    Get-Content $PidFile | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    Remove-Item $PidFile
+}
+$LogDir = Join-Path $PSScriptRoot "logs"
+New-Item -ItemType Directory -Force $LogDir | Out-Null
 foreach ($port in 8001, 8002) {
     Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
         ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 }
 
 # ---------------------------------------------------------------- start one model in its own window, with a restart loop
-function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "") {
+function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "", $Log = "model.log") {
     $cmd = @"
 `$Host.UI.RawUI.WindowTitle = '$Title (port $Port)'
 Set-Location '$Root'
@@ -50,13 +63,20 @@ Set-Location '$Root'
 `$env:LLM_EXTRA_ADAPTERS = '$Extra'
 `$env:MODEL_MAX_QUEUE = '3'
 `$env:PYTHONUNBUFFERED = '1'
+`$log = '$LogDir\$Log'
 while (`$true) {
-    & '$Python' LLM\serve\model_server.py
-    Write-Host "`n$Title stopped (exit code `$LASTEXITCODE). Restarting in 10 seconds... (close this window to stop it)" -ForegroundColor Yellow
+    & '$Python' LLM\serve\model_server.py *>> `$log
+    "`$(Get-Date -Format s) $Title stopped (exit code `$LASTEXITCODE). Restarting in 10 seconds..." | Add-Content `$log
     Start-Sleep 10
 }
 "@
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", $cmd | Out-Null
+    if ($Visible) {
+        $p = Start-Process powershell -ArgumentList "-NoExit", "-Command", $cmd -PassThru
+    } else {
+        # Hidden and detached: closing the terminal that ran this script does not stop it.
+        $p = Start-Process powershell -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-Command", $cmd -WindowStyle Hidden -PassThru
+    }
+    Add-Content $PidFile $p.Id
 }
 
 function Wait-Ready($Port, $Title) {
@@ -72,15 +92,15 @@ function Wait-Ready($Port, $Title) {
         } catch { }
         Start-Sleep 10
     }
-    Write-Warning "$Title did not report ready after 30 minutes. Check its window."
+    Write-Warning "$Title did not report ready after 30 minutes. Check deploy\home-pc\logs."
 }
 
 # Load one model at a time so they do not fight over GPU memory while loading.
-Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN
+Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "" "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
 # (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
-Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex"
+Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex" "humex.log"
 Wait-Ready 8002 "Humex"
 
 # Let the Mac reach both ports over Tailscale / the LAN (needs an Administrator window; skipped otherwise).
@@ -90,4 +110,5 @@ try {
     }
 } catch { Write-Host "(Firewall rule not changed: run as Administrator if the Mac cannot connect.)" }
 
-Write-Host "`nBoth models are running. Leave the two windows open. Close this one if you like."
+if ($Visible) { Write-Host "`nBoth models are running. Leave the two windows open." }
+else { Write-Host "`nBoth models are running in the background. You can close this terminal. Stop them with stop-models.ps1." }

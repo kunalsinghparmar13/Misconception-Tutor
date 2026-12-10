@@ -44,12 +44,13 @@ SOLVER_MATH = COMMON + """
 YOUR JOB: give the correct answer to the learner's maths problem, with the steps.
 Use exactly this format:
 
-Final answer: <only the final value, e.g. 5/12 or x = 4>
 Steps:
 1. <step>
 2. <step>
+Final answer: <only the final value, e.g. 5/12 or x = 4>
 Check: <one line showing how to verify the answer>
 
+Work out the steps BEFORE you write the final answer, and make the final answer the result of your steps.
 Reduce fractions fully. If 'Verified facts' give the exact value, your Final answer must equal it."""
 
 SOLVER_CODE = COMMON + """
