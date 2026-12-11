@@ -1,0 +1,13 @@
+# Sikora AI — repo context
+- Run: PYTHONPATH=src:.:LLM python -m backend.api (AUTH_REQUIRED=0 locally only; refused when APP_ENV=production)
+- Test: PYTHONPATH=src:.:LLM pytest -q --ignore=tests/e2e; ruff check backend tests; e2e: pytest -q tests/e2e (Playwright)
+- Never read: LLM/checkpoint-*, LLM/**/tokenizer.json, *.safetensors, *.glb, "UI and UX/vendor/", appdeploy/, LLM/eval/*/sets
+- Tutor graph: LLM/tutor_agents/graph.py (ground→explainer→solver⇄revise→practice→reviewer)
+- Grading is server-only: backend/answer_keys.py, practice_lab.py; never send answers to the browser; no in-browser Python
+- Learner id comes only from g.user (_current_learner_id); never from request bodies
+- Learner code runs only via backend/sandbox.py; don't weaken check_source or the audit hook
+- Supabase: learner token for reads; secret key only for server-graded writes; new tables need RLS + tests/test_rls_migrations.py
+- LLM_ONLY_MODEL is read only by llm_engine.llm_only(); training runs offline in LLM/train/, never in the app
+- Browser scripts are self-hosted in "UI and UX/vendor/" with integrity hashes (see its README); no third-party script hosts
+- Mastery: backend_code.update_bkt; mistake rules: BUGS_ADD/BUGS_DIV + EXPLANATIONS
+- Model changes ship only if accuracy_400 and humo_200 are at least the current adapter's
