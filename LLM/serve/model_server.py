@@ -20,6 +20,7 @@ Environment
                          also ask for it: ``"chat_template_kwargs": {"enable_thinking": true}`` (the standard OpenAI-compatible field)
     LLM_THINK_BUDGET     most tokens Qwen may think before it must answer (default 384)
     LLM_REPETITION_PENALTY  1.0 = off (default); replies that loop are always stopped and cut anyway
+    LLM_REQUIRE_GPU      1 (default): load every layer on the GPU, or refuse to start; 0 allows the CPU
     LLM_EXTRA_ADAPTERS   more adapters on the same base, chosen per request with ``"adapter": "<name>"``,
                          e.g. ``solver=LLM/humex`` next to the main LLM/humex-v6
 Requests also accept the OpenAI ``stop`` field (up to 4 strings).
@@ -275,6 +276,7 @@ def main() -> None:
     print(f"Model ready on {info['device']} ({info['gpu'] or 'no GPU'}), adapter={info['adapter']}, "
           f"LoRA layers={info['lora_layers']}. Serving on 0.0.0.0:{port}", flush=True)
     if str(info["device"]).startswith("cpu"):
+        # Only reachable with LLM_REQUIRE_GPU=0: by default the loader refuses to put the model on the CPU.
         print("WARNING: the model is on the CPU. Answers will be very slow; check that torch can see the GPU.", flush=True)
     app.run(host="0.0.0.0", port=port, threaded=True)
 

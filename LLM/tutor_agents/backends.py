@@ -34,6 +34,47 @@ def _truthy(value: Optional[str], default: str = "0") -> bool:
     return str(value if value is not None else default).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def gpu_only() -> bool:
+    """``LLM_REQUIRE_GPU`` (default on): the model must sit entirely on the GPU. Set it to 0 only to try the server
+    on a machine without a GPU; answers on the CPU take minutes, which is worse than failing clearly."""
+    return _truthy(os.getenv("LLM_REQUIRE_GPU"), "1")
+
+
+def gpu_device_map() -> Any:
+    """Where to put the weights. GPU-only puts every layer on GPU 0 (``{"": 0}``); ``"auto"`` would quietly move
+    layers that do not fit to the CPU, which keeps the server up but makes every answer many times slower."""
+    if gpu_only():
+        return {"": int(os.getenv("LLM_GPU_INDEX", "0"))}
+    return os.getenv("LLM_DEVICE_MAP", "auto")
+
+
+def require_cuda() -> None:
+    """Fail before loading if torch cannot see a GPU (wrong torch build, driver problem, CUDA_VISIBLE_DEVICES)."""
+    if not gpu_only():
+        return
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("No CUDA GPU is visible to torch, and LLM_REQUIRE_GPU is on, so the model will not load "
+                           "on the CPU. Check the NVIDIA driver and that the CUDA build of torch is installed.")
+
+
+def check_on_gpu(model: Any) -> None:
+    """After loading: refuse to serve if any weight landed on the CPU or disk (offloaded because the GPU was full)."""
+    if not gpu_only():
+        return
+    placed = set(str(v) for v in (getattr(model, "hf_device_map", None) or {}).values())
+    off = sorted(d for d in placed if d in {"cpu", "disk"})
+    if not off:
+        try:
+            off = sorted({p.device.type for p in model.parameters()} - {"cuda"})
+        except Exception:  # noqa: BLE001
+            off = []
+    if off:
+        raise RuntimeError(f"Part of the model was placed on {', '.join(off)} instead of the GPU (not enough free "
+                           "GPU memory?). Stop other GPU programs or the other model server and start again.")
+
+
 def adapter_location() -> str:
     """Local adapter folder or Hugging Face repo id holding the LoRA weights.
 
@@ -389,13 +430,16 @@ class UnslothBackend(_BaseBackend):
 
         self.path = path or adapter_location()
         self.family = model_family(self.path)
+        require_cuda()
         # 4-bit keeps the 4B model on a small free GPU; LLM_LOAD_4BIT=0 loads 16-bit (needs ~10 GB, slightly better).
         self.model, tokenizer = FastModel.from_pretrained(
             model_name=self.path,
             max_seq_length=max_seq_length,
             load_in_4bit=_truthy(os.getenv("LLM_LOAD_4BIT"), "1"),
             token=os.getenv("HF_TOKEN") or None,
+            device_map=gpu_device_map(),
         )
+        check_on_gpu(self.model)
         FastModel.for_inference(self.model)
         if self.family == "gemma":
             from unsloth.chat_templates import get_chat_template  # type: ignore
@@ -424,9 +468,10 @@ class PeftBackend(_BaseBackend):
         self.path = path or adapter_location()
         self.family = model_family(self.path)
         token = os.getenv("HF_TOKEN") or None
+        require_cuda()
         dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else (
             torch.float16 if torch.cuda.is_available() else "auto")
-        common = {"token": token, "device_map": os.getenv("LLM_DEVICE_MAP", "auto"), "torch_dtype": dtype,
+        common = {"token": token, "device_map": gpu_device_map(), "torch_dtype": dtype,
                   "low_cpu_mem_usage": True}
         if self.family == "qwen":
             from peft import PeftModel  # type: ignore
@@ -444,6 +489,7 @@ class PeftBackend(_BaseBackend):
 
             self.model = AutoPeftModelForCausalLM.from_pretrained(self.path, **common)
             tok_source = self.path
+        check_on_gpu(self.model)
         self.model.eval()
         self.tokenizer = AutoTokenizer.from_pretrained(tok_source, token=token)
         self._load_extra_adapters()
