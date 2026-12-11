@@ -70,11 +70,16 @@ while (`$true) {
     Start-Sleep 10
 }
 "@
+    # Write the loop to its own script and run it with -File. Passing it inline with -Command breaks: Windows
+    # PowerShell 5.1's Start-Process does not quote the argument, so its quotes and line breaks get mangled and the
+    # hidden window fails before Python starts (and before anything reaches the log).
+    $runner = Join-Path $LogDir "run-$Port.ps1"
+    Set-Content -Path $runner -Value $cmd -Encoding UTF8
     if ($Visible) {
-        $p = Start-Process powershell -ArgumentList "-NoExit", "-Command", $cmd -PassThru
+        $p = Start-Process powershell -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-File", "`"$runner`"" -PassThru
     } else {
         # Hidden and detached: closing the terminal that ran this script does not stop it.
-        $p = Start-Process powershell -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-Command", $cmd -WindowStyle Hidden -PassThru
+        $p = Start-Process powershell -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$runner`"" -WindowStyle Hidden -PassThru
     }
     Add-Content $PidFile $p.Id
 }
@@ -96,7 +101,9 @@ function Wait-Ready($Port, $Title) {
 }
 
 # Load one model at a time so they do not fight over GPU memory while loading.
-Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "" "gemma.log"
+# The retrained gemma-v2 is loaded next to the live adapter ("adapter": "v2" per request) so it can be benchmarked
+# without changing what the app uses. Make it the main adapter only after it passes the benchmark gate.
+Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "v2=LLM\gemma-v2" "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
 # (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
