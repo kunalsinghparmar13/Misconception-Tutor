@@ -1,0 +1,108 @@
+/* Sikora design system, craft layer. Loaded last on every page so tokens and fixes apply everywhere.
+   Frontend only. Contrast ratios were computed from these exact values (WCAG 2.x relative luminance).
+
+   COLOUR (light)                                              ratio
+   --sk-surface   #f3f2ee  page                                 –
+   --sk-raised    #fdfdfb  raised surface                       –
+   --sk-ink       #13231e  primary text on surface              14.57
+   --sk-ink-2     #56665f  secondary text on surface            5.42 (5.96 on raised)
+   --sk-accent    #ff7424  Sikora orange: fills, focus glow, brain; dark ink on it 6.04
+   --sk-accent-text #d94f0a  orange used as large display text   3.70 on surface (was 2.41)
+   --sk-accent-ink  #a63f00  orange used as small text           5.63 on surface, 4.77 on apricot (was 4.20)
+   --sk-control   #6f7d76  boundary of inputs and controls       4.23 on raised, 3.85 on surface (was 1.20)
+   --sk-ok #1f7a4d 5.22   --sk-warn #8a5a00 5.82   --sk-bad #b4462a 5.36   (all on raised)
+   COLOUR (dark, Humex and any dark surface)
+   --sk-surface-d #0f1a16   --sk-raised-d #16241f   --sk-ink-d #eef3ee 15.84
+   --sk-ink-2-d   #a3b3ab   8.13 on surface, 7.34 on raised     --sk-control-d #6f8279 4.36
+   Orange on dark surface 6.59, cream focus ring #ffe9a8 on Humex green 12.7.
+
+   TYPE   display: Bricolage Grotesque (brand moments only)  body/UI: Instrument Sans  data: JetBrains Mono
+          scale 12 / 14 / 15 (body) / 17 / 22 / 28 / 40-88 fluid display. Nothing below 12px.
+   SPACE  4 8 12 16 24 32 48 72   RADIUS 8 12 16 pill   MOTION 160ms feedback, 320ms state, 700ms scene (one ease)
+   TARGET 44px on touch or narrow screens, 28-40px with a pointer (Apple HIG: 44 mobile, 28 desktop default). */
+
+:root{
+  --sk-surface:#f3f2ee;--sk-raised:#fdfdfb;--sk-ink:#13231e;--sk-ink-2:#56665f;
+  --sk-accent:#ff7424;--sk-accent-text:#d94f0a;--sk-accent-ink:#a63f00;--sk-control:#6f7d76;
+  --sk-ok:#1f7a4d;--sk-warn:#8a5a00;--sk-bad:#b4462a;
+  --sk-surface-d:#0f1a16;--sk-raised-d:#16241f;--sk-ink-d:#eef3ee;--sk-ink-2-d:#a3b3ab;--sk-control-d:#6f8279;
+  --sk-focus:#a63f00;--sk-focus-dark:#ffe9a8;
+  --sk-target:44px;
+  --orange-ink:#a63f00;               /* existing token, darkened so orange text passes 4.5:1 */
+}
+
+/* ---- Readability: nothing under 12px, secondary text at 12px+ ---- */
+.xp-badge,.xp-num,.freeze-tag,.lib-tag,.lib-date,.stat-note,.slip-badge,.mastery-meta,.t-label,
+#view-practice label,.notif-item-desc,.star-empty{font-size:max(12px,1em)}
+.xp-badge{font-size:12px!important}.xp-num{font-size:12px}.freeze-tag{font-size:12px}
+.lib-tag,.slip-badge,.stat-note,.lib-date{font-size:12px!important}
+#view-practice label{font-size:12px!important;letter-spacing:.04em;text-transform:none!important;font-weight:600}
+svg text{font-size:max(12px,1em)}
+.lib-tag.math{color:#7a5222}.lib-tag.python{color:#355a36}
+
+/* ---- Orange as text: deeper tone on light surfaces only (fills keep the signature orange) ---- */
+.hero h1 em,.chapter:not(.on-dusk) h1 em{color:var(--sk-accent-text)}
+
+/* ---- Control boundaries reach 3:1 (WCAG 1.4.11) ---- */
+.t-input,.lib-search-box,#lib-search-input,.daily-input,.explain-back-textarea,.lang-selector-pill,.icon-btn,.tool,.lib-filter-btn:not(.active){border-color:var(--sk-control)}
+.lib-search-box{border-color:var(--sk-control)}
+
+/* ---- Focus: one clear ring, light or dark surface ---- */
+:focus-visible{outline:2px solid var(--sk-focus);outline-offset:3px}
+.on-dusk :focus-visible,.story-view.dusk :focus-visible,body:has(.studio) :focus-visible,.focus-card :focus-visible,.sky-labels :focus-visible{outline-color:var(--sk-focus-dark)}
+body:has(.studio) :focus-visible{outline-width:3px}
+
+/* ---- Touch: 44px targets on touch or narrow screens ---- */
+@media (pointer:coarse),(max-width:820px){
+  .icon-btn{width:44px;height:44px}
+  .signout{display:inline-flex;align-items:center;min-height:44px;padding:0 6px}
+  .lib-filter-btn,.lib-btn,.practice-pill,#lib-search-input{min-height:44px}
+  .lib-filter-btn,.lib-btn{padding-inline:16px}
+  #teaching-lang-select,.lang-selector-pill{min-height:44px}
+  .focus-action,.t-btn{min-height:44px}
+  .studio button,.studio select,.studio a.back{min-height:44px}
+}
+@media (pointer:fine) and (min-width:821px){.icon-btn{width:40px;height:40px}.lib-btn,.lib-filter-btn{min-height:32px}.signout{padding:6px 0}}
+
+/* ---- Works without the 3D ornaments: no dead band when a scene is not drawn ---- */
+.view-header:not(:has(.page-scene)){min-height:0;padding-right:0}
+@media (max-width:900px){.page-scene:not(.ready){height:0;margin:0;pointer-events:none}}
+
+/* ---- Content never sits under the floating Ask button ---- */
+.main{padding-bottom:max(140px,env(safe-area-inset-bottom))}
+
+/* ---- Reading comfort ---- */
+.view-header p,.t-banner,.explain-text,.chapter p{max-width:62ch}
+h1,h2,h3{font-kerning:normal;text-rendering:optimizeLegibility}
+.t-view .mono,.practice-editor,code,pre{font-variant-ligatures:none;font-feature-settings:"zero" 1}
+
+/* ---- Feedback states: colour is never the only signal ---- */
+.t-bad::before{content:"✕ ";font-weight:700}.t-good::before{content:"✓ ";font-weight:700}
+.t-bad{color:var(--sk-bad)}.t-good{color:var(--sk-ok)}
+.lib-empty{padding:32px 0;color:var(--sk-ink-2);font-size:16px}
+
+/* ---- Accessibility preferences ---- */
+@media (prefers-reduced-transparency:reduce){
+  .workspace-header,.dock,.composer,.notif-popover,[data-tip]::before{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background-color:var(--sk-raised)!important}
+  .studio .workspace-header{background-color:var(--sk-raised-d)!important}
+}
+@media (prefers-contrast:more){
+  :root{--muted:#3d4a44;--line:#6f7d76}
+  .t-label,.stat-note,.lib-date,.mastery-meta{color:var(--sk-ink)}
+  :focus-visible{outline-width:3px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important}
+  .prompt::before,.spot::before{transition:none!important}
+}
+/* Language switch on phones: a globe button, not a clipped "En…" label. The native select stays on top, so the
+   system picker, keyboard use and screen readers work unchanged. */
+@media (max-width:480px){
+  html .lang-selector-pill{position:relative;width:44px;height:44px;min-width:44px;padding:0;display:grid;place-items:center}
+  html .lang-selector-pill::before{content:"🌐";font-size:18px;line-height:1;pointer-events:none}
+  html .lang-selector-pill select{position:absolute;inset:0;width:100%;max-width:none;height:100%;opacity:0;font-size:16px}
+  html .lang-selector-pill:focus-within{outline:2px solid var(--sk-focus);outline-offset:3px}
+}
+/* The Ask button steps aside while someone is typing a solution */
+.ask-fab{transition:opacity .2s,transform .2s}
+body:has(.practice-editor:focus,.explain-back-textarea:focus) .ask-fab{opacity:0;pointer-events:none;transform:translateY(8px)}
