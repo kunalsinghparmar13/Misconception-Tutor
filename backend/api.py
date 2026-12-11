@@ -130,6 +130,12 @@ def app_script():
     return send_from_directory(UI_DIR, "app.js")
 
 
+@app.get("/ex/<path:asset>")
+def experience_asset(asset):
+    """Styles and scripts of the interface (design system, 3D scenes, motion)."""
+    return send_from_directory(UI_DIR / "ex", asset)
+
+
 @app.get("/study-hero.jpg")
 def study_hero():
     return send_from_directory(UI_DIR, "study-hero.jpg")

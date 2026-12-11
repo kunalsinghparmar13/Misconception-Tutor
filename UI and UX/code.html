@@ -1,13 +1,18 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Humex · Humo</title><link rel="stylesheet" href="workspace-switch.css"><link rel="stylesheet" href="code.css">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1b17"><title>Humex · Humo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="workspace-switch.css"><link rel="stylesheet" href="code.css"><script src="/ex/prefs.js"></script>
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
 </head>
-<body><header><workspace-switch current="code"></workspace-switch><b>Humex</b><span>Voice studio</span></header>
-<main><section class="studio" aria-label="Humo avatar"><div class="intro"><p>HUMEX / VOICE STUDIO</p><h1>Talk to <i>Humo.</i></h1></div>
-<div class="portrait"><model-viewer src="party-m.glb" alt="Humo, your 3D conversation partner" animation-name="Idle" autoplay animation-crossfade-duration="350" interaction-prompt="none" camera-target="0m 1.39m 0m" camera-orbit="0deg 86deg 1.92m" min-camera-orbit="auto auto 1.2m" field-of-view="37deg" exposure="1.15"></model-viewer></div>
-<div class="studio-footer"><span class="indicator">●</span> <span id="state" role="status">Ready to chat</span><button id="sound" aria-pressed="true">Voice on</button></div></section>
+<body><header><workspace-switch current="code"></workspace-switch><span>Voice studio. Hints and questions, never just the answer.</span></header>
+<main><section class="studio" aria-label="Humo avatar"><canvas id="aura" aria-hidden="true"></canvas>
+<div class="intro"><h1>Talk to <i>Humo.</i></h1></div>
+<div class="portrait"><model-viewer src="party-m.glb" alt="Humo, your 3D conversation partner" animation-name="Idle" autoplay animation-crossfade-duration="350" interaction-prompt="none" camera-controls disable-zoom disable-pan touch-action="pan-y" min-camera-orbit="-35deg 80deg 1.92m" max-camera-orbit="35deg 94deg 1.92m" camera-target="0m 1.34m 0m" camera-orbit="0deg 86deg 1.92m" field-of-view="37deg" exposure="1.1"></model-viewer></div>
+<p class="subtitle" id="subtitle" aria-hidden="true" hidden></p>
+<div class="studio-footer"><span class="indicator" aria-hidden="true"></span> <span id="state" role="status">Ready to chat</span><button id="sound" aria-pressed="true">Voice on</button></div></section>
 <section class="conversation"><div class="chat-title"><h2>Conversation</h2><select id="lang" aria-label="Conversation language"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select></div>
 <div class="messages" id="messages" role="log" aria-live="polite"><article><b>Humo</b><p>Hey, I’m Humo. I won’t hand you answers: I’ll give you hints and questions so you can work it out yourself. Want to try a quick puzzle or a study question?</p></article></div>
-<div class="actions"><button data-start="Give me a quick puzzle">Quick puzzle ↗</button><button data-start="Help me study">Study together ↗</button></div>
-<form><label for="message">Your message</label><textarea id="message" rows="2" maxlength="1600" placeholder="Type here, or use the microphone…"></textarea><div class="controls"><button type="button" id="mic">◉ Microphone</button><button type="submit" id="send">Send ↑</button></div></form>
-<small id="notice" role="status"></small></section></main><script src="workspace-switch.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script><script src="/config.js"></script><script src="auth.js"></script><script src="code.js"></script></body></html>
+<div class="actions"><button data-start="Give me a quick puzzle">Quick puzzle</button><button data-start="Help me study">Study together</button></div>
+<form><label for="message">Your message</label><textarea id="message" rows="2" maxlength="1600" placeholder="Type here, or use the microphone…"></textarea><div class="controls"><button type="button" id="mic">◉ Microphone</button><button type="submit" id="send">Send</button></div></form>
+<small id="notice" role="status"></small></section></main><script src="workspace-switch.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script><script src="/config.js"></script><script src="auth.js"></script><script src="code.js"></script><script src="/ex/humex-stage.js"></script><script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script><script src="/ex/humex-alive.js"></script></body></html>

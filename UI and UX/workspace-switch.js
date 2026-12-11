@@ -1,37 +1,23 @@
+/* Sikora and Humex side by side: both are always visible, the current one is lit. */
 class WorkspaceSwitch extends HTMLElement {
   connectedCallback() {
     const coding = this.getAttribute('current') === 'code';
+    const logo = this.querySelector('img') || Object.assign(document.createElement('img'), { src: 'logo.png' });
+    logo.alt = 'Sikora AI'; logo.className = 'ws-logo';
+    const nav = document.createElement('nav');
+    nav.setAttribute('aria-label', 'Choose workspace');
     const choices = [
-      ['tutor', 'Sikora AI', 'Learn, practise and explore', 'index.html?preview=header'],
+      ['tutor', 'Sikora AI', 'Learn, practise and explore', 'index.html'],
       ['code', 'Humex', 'Talk with Humo, your 3D companion', 'code.html']
     ];
-    const details = document.createElement('details');
-    const summary = document.createElement('summary');
-    const logo = this.firstElementChild || document.createElement('img');
-    if (!this.firstElementChild) {
-      logo.src = 'logo.png';
-      logo.alt = 'Sikora AI';
-    }
-    summary.append(logo);
-    summary.setAttribute('aria-label', 'Switch workspace: ' + (coding ? 'Humex' : 'Sikora AI'));
-    details.append(summary);
-    const menu = document.createElement('nav');
-    menu.setAttribute('aria-label', 'Choose workspace');
     for (const [id, title, description, href] of choices) {
       const link = document.createElement('a');
-      link.href = href;
-      link.innerHTML = '<strong>' + title + '</strong><small>' + description + '</small>';
+      link.href = href; link.dataset.world = id; link.title = description;
+      if (id === 'tutor') link.append(logo); else link.innerHTML = '<span class="ws-orb" aria-hidden="true"></span><strong>Humex</strong>';
       if (id === (coding ? 'code' : 'tutor')) link.setAttribute('aria-current', 'page');
-      menu.append(link);
+      nav.append(link);
     }
-    details.append(menu);
-    this.replaceChildren(details);
-    document.addEventListener('pointerdown', event => {
-      if (!this.contains(event.target)) details.open = false;
-    });
-    this.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { details.open = false; summary.focus(); }
-    });
+    this.replaceChildren(nav);
   }
 }
 customElements.define('workspace-switch', WorkspaceSwitch);

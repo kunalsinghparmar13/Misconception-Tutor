@@ -1,0 +1,35 @@
+.try-head{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}.try-head h2{font-size:clamp(28px,3.4vw,44px);letter-spacing:-.035em}.try-head .chapter-actions{display:flex;gap:8px}
+.cursor{position:fixed;left:0;top:0;z-index:200;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .2s}.cursor.on{opacity:1}.cursor.off{opacity:0}
+.cursor::before{content:'';position:absolute;width:30px;height:30px;left:-15px;top:-15px;border-radius:50%;border:1.5px solid var(--orange);transition:transform .3s var(--out),background-color .2s}
+.cursor.over::before{transform:scale(1.6);background:rgba(255,116,36,.13)}.cursor.drag::before{transform:scale(2.1);background:var(--orange)}.cursor.down::before{transform:scale(.8)}.cursor.drag.down::before{transform:scale(1.7)}
+.cursor span{position:absolute;translate:-50% -50%;font:700 12px var(--body);color:#1d0c00}
+.wipe{position:fixed;inset:0;z-index:300;background:radial-gradient(circle at 50% 50%,#356a5a,#0e241e);clip-path:circle(var(--r,0%) at var(--x) var(--y))}
+.spark{position:fixed;z-index:60;width:8px;height:12px;border-radius:2px;pointer-events:none}
+.settings{width:min(420px,calc(100vw - 32px));border:0;border-radius:26px;padding:26px;background:var(--white);color:var(--ink);box-shadow:0 40px 90px -30px rgba(19,35,30,.55)}
+.settings::backdrop{background:rgba(15,44,36,.45);backdrop-filter:blur(4px)}.settings[open]{animation:pop .22s var(--out)}.settings h2{font-size:28px;margin-bottom:8px}
+.setting{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-top:1px solid var(--line);cursor:pointer}.setting b{display:block}.setting small{color:var(--muted)}
+.setting input{appearance:none;flex:none;width:46px;height:28px;border-radius:20px;background:#c9d0c8;position:relative;cursor:pointer;margin:0}.setting input::after{content:'';position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:translate .22s var(--out)}.setting input:checked{background:var(--deep)}.setting input:checked::after{translate:18px 0}
+.setting-note{font-size:12.5px;color:var(--muted)}.settings form{display:flex;justify-content:flex-end}
+.fps{position:fixed;left:12px;bottom:12px;z-index:90;background:var(--ink);color:#fff;font:600 12px var(--mono);padding:6px 10px;border-radius:10px}
+.charts{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;margin:16px 0}
+.chart{margin:0;background:var(--white);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:18px}.chart figcaption{font:700 18px var(--display)}.chart svg{display:block;width:100%;height:250px}.chart text{font:600 10.5px var(--body);fill:var(--muted)}
+.radar .ring{fill:none;stroke:var(--line)}.radar .shape{fill:rgba(255,116,36,.22);stroke:var(--orange);stroke-width:2;stroke-linejoin:round}
+.goal .track,.goal .arc{fill:none;stroke-width:16}.goal .track{stroke:var(--mist)}.goal .arc{stroke:var(--deep);stroke-linecap:round}.goal text.big{font:800 34px var(--display);fill:var(--ink)}
+@media(max-width:700px){.charts{grid-template-columns:1fr}}
+.subject-art{position:absolute;right:14px;bottom:14px;width:min(52%,210px);pointer-events:none}.subject-art path{fill:none}.subject-art .axis{stroke:currentColor;opacity:.18}.subject-art .curve{stroke:currentColor;stroke-width:2}.subject-art .tangent{stroke:var(--orange);stroke-width:2}.subject-art circle{fill:var(--orange)}
+.subject-code{display:block;margin-top:14px;font:500 12px/1.7 var(--mono)}.subject-code span{display:block;white-space:pre;padding:0 6px;border-radius:5px;transition:background-color .15s}.subject-code span.on{background:var(--orange);color:#1d0c00}
+.subject::after,.subject .tag{display:none}.subject{min-height:236px}.subject[data-subject=math] p{max-width:22ch}
+.editor-wrap{display:flex;border-radius:16px;overflow:hidden;background:#12231d}.editor-wrap .practice-editor{flex:1;min-width:0;border:0;border-radius:0;resize:vertical;line-height:1.6;padding-block:16px}
+.gutter{margin:0;padding:16px 10px 16px 14px;text-align:right;font:14px/1.6 var(--mono);color:#5f7a6d;overflow:hidden;max-height:260px;border-right:1px solid #28433a;user-select:none}
+#view-practice[data-subject=Mathematics] .gutter,#view-practice[data-subject=Mathematics] .editor-hint,#view-practice[data-subject=Python] .math-keys{display:none}
+#view-practice[data-subject=Mathematics] .editor-wrap{background:var(--white);border:1px solid var(--line);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:26px 26px}
+#view-practice[data-subject=Mathematics] .practice-editor{background:transparent;color:var(--ink);font-size:18px}
+.math-keys{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.math-keys button{min-width:40px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--white);font-family:var(--mono)}.math-keys button:hover{background:var(--apricot)}.editor-hint{display:block;margin:6px 0 10px;color:var(--muted);font-size:12px}
+.practice-canvas:has(#practice-prompt:empty){position:relative}
+#progress-graph:has(>:only-child:empty),.is-loading{background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.7) 50%,transparent 70%) var(--mist);background-size:200% 100%;animation:shimmer 1.2s linear infinite}@keyframes shimmer{to{background-position:-200% 0}}
+.calm .composer-wrap{transition:none}
+@media(max-width:640px){
+.subject-art{position:static;display:block;width:60%;margin:10px 0 0 auto}.subject{min-height:0}
+.sky-stage{height:auto!important;cursor:auto}#sky-canvas{position:relative;display:block;height:260px!important}
+.sky-labels{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 12px}.sky-labels button{position:static;transform:none!important;max-width:none!important;font-size:12px!important;min-height:44px}
+.composer-wrap textarea,#composer-input{text-overflow:ellipsis}}

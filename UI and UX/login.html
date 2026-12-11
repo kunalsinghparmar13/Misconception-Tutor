@@ -119,6 +119,7 @@ input, input:focus { background: var(--white); }
 .msg.error, .msg.info { background: #eee5ce; color: var(--ink); border: 1px solid var(--line); }
 </style>
 
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/ex/login.css">
 </head>
 <body>
 <main class="shell">
@@ -311,5 +312,5 @@ input, input:focus { background: var(--white); }
   if (params.get('expired')) show(infoBox, 'Your session ended. Please sign in again.');
 })();
 </script>
-</body>
+<script type="module" src="/ex/login-scene.js"></script></body>
 </html>

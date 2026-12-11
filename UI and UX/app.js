@@ -1016,23 +1016,25 @@
     if (!topicsEl) return;
     try {
       const res = await apiFetch('/api/practice/catalog');
-      practiceCatalog = await res.json();
+      const catalog = await res.json();
+      // The API returns {total_modules, modules:[{id, title, subject, difficulty}]}.
+      practiceCatalog = catalog.modules || [];
       topicsEl.replaceChildren();
-      practiceCatalog.forEach((cat) => {
-        cat.topics.forEach((topic) => {
-          const pill = el('button', 'practice-pill' + (currentPracticeTopic && currentPracticeTopic.id === topic.id ? ' active' : ''), topic.name);
-          pill.type = 'button';
-          pill.addEventListener('click', () => {
-            document.querySelectorAll('.practice-pill').forEach(p => p.classList.remove('active'));
-            pill.classList.add('active');
-            currentPracticeTopic = topic;
-            generatePracticeProblem(topic.id);
-          });
-          topicsEl.appendChild(pill);
+      practiceCatalog.forEach((topic) => {
+        const pill = el('button', 'practice-pill' + (currentPracticeTopic && currentPracticeTopic.id === topic.id ? ' active' : ''), topic.title);
+        pill.type = 'button';
+        pill.dataset.topic = topic.id;
+        pill.dataset.subject = topic.subject;
+        pill.addEventListener('click', () => {
+          document.querySelectorAll('.practice-pill').forEach(p => p.classList.remove('active'));
+          pill.classList.add('active');
+          currentPracticeTopic = topic;
+          generatePracticeProblem(topic.id);
         });
+        topicsEl.appendChild(pill);
       });
-      if (!currentPracticeTopic && practiceCatalog[0] && practiceCatalog[0].topics[0]) {
-        currentPracticeTopic = practiceCatalog[0].topics[0];
+      if (!currentPracticeTopic && practiceCatalog[0]) {
+        currentPracticeTopic = practiceCatalog[0];
         const firstPill = topicsEl.querySelector('.practice-pill');
         if (firstPill) firstPill.classList.add('active');
         generatePracticeProblem(currentPracticeTopic.id);
@@ -1062,15 +1064,17 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic_id: topicId, learner_id: learnerId() })
       });
-      const problem = await res.json();
+      if (!res.ok) throw new Error('generate failed');
+      const problem = (await res.json()).problem;
       currentPracticeProblem = problem;
-      if (titleEl) titleEl.textContent = problem.title || (currentPracticeTopic ? currentPracticeTopic.name : 'Practice Challenge');
+      if (titleEl) titleEl.textContent = problem.title || (currentPracticeTopic ? currentPracticeTopic.title : 'Practice Challenge');
       if (subtagEl) subtagEl.textContent = problem.subject || 'Curriculum';
-      if (diffEl) diffEl.textContent = problem.difficulty || 'Medium';
+      if (diffEl) diffEl.textContent = problem.difficulty || (currentPracticeTopic && currentPracticeTopic.difficulty) || 'Medium';
       if (promptEl) promptEl.textContent = problem.prompt || '';
+      // The starter is only shown for code: for maths it would give the answer away.
       if (starterWrap && starterCode) {
-        if (problem.starter_code) {
-          starterCode.textContent = problem.starter_code;
+        if (problem.subject === 'Python' && problem.starter) {
+          starterCode.textContent = problem.starter;
           starterWrap.hidden = false;
         } else {
           starterWrap.hidden = true;
@@ -1101,18 +1105,23 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic_id: currentPracticeProblem.topic_id || (currentPracticeTopic ? currentPracticeTopic.id : 'quadratic_factoring'),
-          answer,
+          problem_id: currentPracticeProblem.id,
+          subject: currentPracticeProblem.subject,
+          user_answer: answer,
+          expected_answer: currentPracticeProblem.expected_answer,
+          solution: currentPracticeProblem.solution,
           learner_id: learnerId(),
         })
       });
+      if (!res.ok) throw new Error('verify failed');
       const data = await res.json();
       if (feedbackWrap) {
-        feedbackWrap.className = 'practice-feedback ' + (data.is_pass ? 'is-pass' : 'is-fail');
+        feedbackWrap.className = 'practice-feedback ' + (data.correct ? 'is-pass' : 'is-fail');
         feedbackWrap.replaceChildren();
-        feedbackWrap.appendChild(el('h4', '', data.is_pass ? '✓ Solution Verified! Great Thinking.' : '✕ Needs Revision · Check the Gap'));
+        feedbackWrap.appendChild(el('h4', '', data.correct ? '✓ Solution Verified! Great Thinking.' : '✕ Needs Revision · Check the Gap'));
         feedbackWrap.appendChild(el('p', '', data.feedback));
-        if (data.explanation) {
-          feedbackWrap.appendChild(el('p', 't-muted', data.explanation));
+        if (!data.correct && data.expected_solution) {
+          feedbackWrap.appendChild(el('p', 't-muted', data.expected_solution));
         }
         if (data.updated_mastery !== undefined) {
           const mPct = Math.round(data.updated_mastery * 100);
@@ -1216,7 +1225,7 @@
       if (gGoal) gGoal.textContent = `${current} / ${target}`;
       if (gNote) gNote.textContent = `${Math.round((current / target) * 100)}% to weekly goal`;
       const streakVal = data.streak_days !== undefined ? data.streak_days : (data.streak && data.streak.current_streak_days ? data.streak.current_streak_days : 4);
-      if (gStreak) gStreak.textContent = `${streakVal} Days`;
+      if (gStreak) gStreak.textContent = `${streakVal} ${Number(streakVal) === 1 ? 'Day' : 'Days'}`;
       const accVal = data.overall_accuracy !== undefined ? data.overall_accuracy : (data.stats && data.stats.accuracy_rate ? data.stats.accuracy_rate / 100 : 0.82);
       if (gAcc) gAcc.textContent = `${Math.round(accVal * 100)}%`;
       if (gSlips) gSlips.textContent = `${data.slips_diagnosed !== undefined ? data.slips_diagnosed : 6}`;

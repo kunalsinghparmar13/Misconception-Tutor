@@ -1,0 +1,44 @@
+/* Opening story */
+.story{position:relative;height:500vh;margin-top:-118px}
+.story-view{position:sticky;top:0;height:100vh;height:100svh;min-height:560px;overflow:hidden;isolation:isolate;background:radial-gradient(70% 70% at 68% 48%,#fff,transparent 70%),#f3f2ee;transition:background-color .6s}
+.story-view::before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(75% 80% at 66% 50%,#356a5a,#173b33 48%,#0c1f1a);opacity:0;transition:opacity .7s}
+.story-view.dusk::before{opacity:1}
+#story-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;opacity:0;transition:opacity .8s}.story.live #story-canvas{opacity:1}
+.chapter{position:absolute;left:clamp(20px,6vw,110px);top:50%;translate:0 -50%;width:min(520px,34vw);visibility:hidden;pointer-events:none}
+.chapter:first-of-type{visibility:visible}.chapter>*{pointer-events:auto}
+.chapter h1,.chapter h2{font-size:clamp(52px,6.6vw,104px);line-height:.92;letter-spacing:-.045em;font-weight:800;font-variation-settings:'opsz' 96}
+.chapter h2{font-size:clamp(38px,4.4vw,68px)}
+.chapter h1 span,.chapter h1 em{display:block;font-style:normal}.chapter h1 em{color:var(--orange)}.chapter h1 .ch{display:inline-block}
+.chapter p{font-size:clamp(16px,1.35vw,20px);color:var(--muted);max-width:40ch;margin:20px 0 26px}
+.chapter .chapter-actions{display:flex;gap:10px;flex-wrap:wrap}
+.chapter.on-dusk{color:#ffe9a8}.chapter.on-dusk p{color:#d5e6dc}.chapter.on-dusk .welcome-action{background:#ffe9a8;color:#12291f}.chapter.on-dusk .arcade-key{background:transparent;color:#fff6e4;border-color:rgba(255,255,255,.35)}
+.story-dots{position:absolute;right:18px;top:50%;translate:0 -50%;display:grid;gap:6px}
+.story-dots button{width:26px;height:26px;border:0;background:none;padding:0;display:grid;place-items:center}
+.story-dots button::before{content:'';width:8px;height:8px;border-radius:8px;background:#9cb0a6;transition:height .3s var(--out),background-color .3s}
+.story-dots button[aria-current=step]::before{height:24px;background:var(--orange)}
+.story-skip{position:absolute;left:clamp(20px,6vw,110px);bottom:26px;border:0;background:none;padding:8px 0;font-weight:600;font-size:14px;color:var(--muted);text-decoration:underline;text-underline-offset:4px}
+.dusk .story-skip{color:#d5e6dc}
+body.in-story .composer-wrap{transform:translateY(120%);opacity:0}body.in-story .composer-wrap:focus-within{transform:none;opacity:1}
+.composer-wrap{transition:transform .45s var(--out),opacity .3s}
+/* without WebGL, GSAP or motion: the same chapters as a short, ordinary page */
+.story.flat{height:auto;margin-top:0}.story.flat .story-view{position:relative;height:auto;min-height:0;padding:40px clamp(20px,6vw,110px);display:grid;gap:34px;overflow:hidden}
+.story.flat .chapter{position:relative;left:auto;top:auto;translate:none;width:min(620px,100%);visibility:visible}.story.flat .chapter.on-dusk{color:var(--ink)}.story.flat .on-dusk p{color:var(--muted)}.story.flat .on-dusk .welcome-action{background:var(--ink);color:#fff}.story.flat .on-dusk .arcade-key{color:var(--ink);border-color:var(--line)}
+.story.flat .story-dots,.story.flat .story-skip{display:none}.story.flat #story-canvas{left:35%;width:65%;height:520px}.story.flat .story-view.dusk::before{opacity:0}
+@media(max-width:900px){.story{margin-top:0}.chapter{top:auto;bottom:76px;translate:none;width:auto;right:44px;left:20px}.chapter h1{font-size:clamp(44px,12vw,72px)}.chapter h2{font-size:clamp(34px,8.5vw,56px)}.chapter p{margin:12px 0 16px}.story-skip{left:20px;bottom:18px}.story.flat .chapter{right:auto}.story.flat #story-canvas{display:none}.story-dots{right:8px}}
+@media(max-height:620px) and (min-width:901px){.chapter h1{font-size:64px}.chapter h2{font-size:48px}.chapter p{margin:10px 0 14px}}
+body.in-story .main{--q:0}
+.chapter h1 .word{font-weight:inherit;white-space:nowrap}
+/* phones and portrait tablets: the header is tall, so the words are lifted by whatever it still covers */
+@media(max-width:900px){.story-view{min-height:520px}.chapter{bottom:calc(64px + var(--dock,0px))}.story-skip{bottom:calc(18px + var(--dock,0px))}}
+@media(max-width:640px){.chapter h1{font-size:44px}.chapter h2{font-size:32px}.chapter p{font-size:15px;margin:8px 0 12px}.chapter{bottom:calc(56px + var(--dock,0px))}.story-skip{bottom:calc(12px + var(--dock,0px))}
+.chapter h2,.chapter p{text-shadow:0 0 10px #f3f2ee,0 0 4px #f3f2ee}.chapter.on-dusk h2,.chapter.on-dusk p{text-shadow:0 0 10px #0c1f1a,0 0 4px #0c1f1a}}
+@media(max-width:900px) and (max-height:700px){.story-view{min-height:440px}.chapter{bottom:calc(48px + var(--dock,0px))}.chapter h1{font-size:38px}.story-skip{bottom:calc(6px + var(--dock,0px))}}
+.story.flat .chapter{text-shadow:none}
+@media(min-width:901px){.chapter h1{font-size:clamp(52px,5.9vw,100px)}}
+
+/* the particle head */
+#mind-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.story[data-mind] #story-canvas{transition:none}
+.story.flat #mind-canvas{height:100%}
+.story.flat .story-view .chapter{z-index:1}
+.story-view.mind-drag{cursor:grabbing;user-select:none}
