@@ -13,7 +13,6 @@ import pytest
 from backend import backend_code
 from backend.api import app
 from backend.llm_engine import llm_engine
-from backend.trainer import continuous_trainer
 
 
 @pytest.fixture
@@ -187,17 +186,6 @@ def test_training_sample_logging_and_feedback():
     # Update feedback
     updated = llm_engine.update_sample_feedback(sample_id, "helpful", "Accurate diagnosis")
     assert updated is True
-
-
-# ==============================================================================
-# 7. CONTINUOUS FINE-TUNING ORCHESTRATOR
-# ==============================================================================
-
-def test_continuous_trainer_status():
-    status = continuous_trainer.get_status()
-    assert "activeCheckpoint" in status
-    assert "latestLoss" in status
-    assert status["globalStep"] >= 923
 
 
 # ==============================================================================

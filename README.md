@@ -48,10 +48,10 @@ This application seamlessly integrates all three core pillars into a single, coh
    - `tutor.css`: styles for the tutor's result cards, built on the page's own colour tokens.
 
 3. **The LLM and training-data pipeline (`LLM/`)**:
-   - Loaded and managed by `backend/llm_engine.py` and `backend/trainer.py`.
+   - Loaded and managed by `backend/llm_engine.py`.
    - Serves fine-tuned LoRA adapters: Gemma 4 E4B (`LLM/`, and the retrained `LLM/gemma-v2/`) and Qwen3.5-4B for Humo (`LLM/humex/`, `LLM/humex-v6/`). See [LLM/MODELS.md](LLM/MODELS.md).
    - Automatically logs every student attempt, diagnostic explanation, and feedback rating into `LLM/data/continuous_training_dataset.jsonl` formatted for instruction fine-tuning.
-   - Collects reviewer-approved interactions as a dataset for a future fine-tune. `backend/trainer.py` is a simulation only; it does not train the model.
+   - Collects reviewer-approved interactions as a dataset for a future fine-tune. Training runs offline (`LLM/train/`); the app itself never trains the model.
 
 ---
 
@@ -183,17 +183,17 @@ For offline development, `AUTH_REQUIRED=0` gives each browser an anonymous learn
    ┌──────────────────────────────────────────────┴──────────────┐
    │                  Flask Backend Engine                       │
    │  - /api/diagnose            - /api/llm/answer               │
-   │  - /api/problems/next       - /api/llm/train                │
+   │  - /api/problems/next       - /api/llm/train/status         │
    │  - /api/learner/profile     - /api/llm/dataset/export       │
    └──────┬───────────────────────────────┬──────────────────────┘
           │                               │
           ▼                               ▼
    ┌─────────────────────────┐    ┌──────────────────────────────┐
-   │   Math & BKT Engine     │    │   LLM & Training Data        │
+   │   Math & BKT Engine     │    │   LLM Engine & Dataset       │
    │ - Rational Parser       │    │ - Socratic Gemma LoRA Engine │
    │ - Brown & Burton Rules  │    │ - Continuous Dataset Logger  │
-   │ - 3 Strict Checks       │    │ - Kaggle LoRA retrain (gated)│
-   │ - SQLite WAL & BKT      │    │ - Checkpoint Persistence     │
+   │ - 3 Strict Checks       │    │ - Verified-answer filter     │
+   │ - SQLite WAL & BKT      │    │ - (training runs offline)    │
    └─────────────────────────┘    └──────────────────────────────┘
 ```
 
@@ -224,10 +224,10 @@ Whenever a problem is generated, it enforces:
 When users interact with the Misconception Tutor:
 1. **Capture**: Every problem attempted, misconception diagnosed, or freeform question asked is converted into a structured instruction-tuning pair.
 2. **Quality Tagging**: Samples are annotated with verified math labels, misconception IDs, and user feedback ratings (`👍 Helpful` / `👎 Needs work`).
-3. **Retraining (by hand, not automatic)**:
-   - The **LLM Training Hub** in the UI (`POST /api/llm/train`) is a **simulation**: `backend/trainer.py` shows what a training step looks like but does not change the model.
-   - Real retraining runs on Kaggle (`LLM/train/retrain_gemma.py`) with a held-out split, early stopping and general-data replay.
-   - A new adapter replaces the live one only if it passes the 400-question benchmark gate. Results: [LLM/MODELS.md](LLM/MODELS.md).
+3. **Offline fine-tuning**: the app does not train. Real retraining runs on Kaggle or the home PC (`LLM/train/retrain_gemma.py`,
+   `deploy/home-pc/train-on-pc.ps1`) with a held-out split, early stopping and general-data replay. A new adapter
+   replaces the live one only if it passes the 400-question benchmark gate. Results: [LLM/MODELS.md](LLM/MODELS.md).
+   `GET /api/llm/train/status` reports that training is offline.
 4. **Export**: Hackathon judges can export the entire collected dataset with one click in `.jsonl` or `.csv` format.
 
 ---
@@ -255,7 +255,6 @@ Misconception-Tutor/
 │   ├── python_debugger.py   # Python AST compiler, error locator & Socratic fixer
 │   ├── general_solver.py    # Arbitrary linear/quadratic equations & word problem solver
 │   ├── llm_engine.py        # Socratic dual-mode engine & continuous dataset logger
-│   ├── trainer.py           # Training-step simulation for the UI (does not train the model)
 │   ├── tools.py             # Agentic math and code execution tools
 │   ├── security/            # ECC OWASP Prompt Injection Guard & Input Sanitizers
 │   │   ├── guard.py         # 8 OWASP injection signatures & jailbreak detector
@@ -297,4 +296,4 @@ Misconception-Tutor/
 1. **Live Cognitive Replay**: Type `1/5` for $1/4 + 1/6$ and watch the tutor explain your exact thought process before you even ask!
 2. **Targeted Follow-Up Generation**: Shows how the system traps the specific bug with zero collision.
 3. **Adaptive BKT Progression**: Watch mastery probabilities update in real time as answers are submitted.
-4. **Training data from real use**: reviewer-approved interactions are logged as training rows. The "Run Fine-Tuning Step" button is a simulation (`backend/trainer.py`); real retraining runs on Kaggle and is gated by the 400-question benchmark.
+4. **Training data from real use**: reviewer-approved interactions are logged as training rows. The app does not train itself; retraining runs offline (Kaggle or the home PC) and is gated by the 400-question benchmark.

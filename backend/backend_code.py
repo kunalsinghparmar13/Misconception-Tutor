@@ -1213,35 +1213,6 @@ def get_learner_mastery(learner_id: str) -> Dict[str, float]:
 
 
 # ==============================================================================
-# SECTION 8: SIMULATION COHORTS & ADAPTIVE BENCHMARK
-# ==============================================================================
-
-def simulate_learning_cohort(num_students: int = 5, num_sessions: int = 2, problems_per_session: int = 3, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Simulates cohort of students whose error propensity decays as targeted problems are solved."""
-    records = []
-    bugs = list(ALL_BUGS.keys())
-    for s_idx in range(num_students):
-        lid = f"SIM_{s_idx+1:02d}"
-        bug = random.choice(bugs)
-        prob_rate = 0.80
-        for sess in range(1, num_sessions + 1):
-            sid = f"SESS_{sess:02d}"
-            for p_idx in range(1, problems_per_session + 1):
-                p = generate_targeted_problem(bug, difficulty=1)
-                exhibits = (random.random() < prob_rate)
-                if exhibits:
-                    ans = p["bug_answers"].get(bug, "1/5")
-                    corr, pred, conf = 0, bug, 0.90
-                    prob_rate = max(0.10, prob_rate * 0.70)
-                else:
-                    ans, corr, pred, conf = p["correct_answer"], 1, None, 1.0
-
-                log_attempt_db(lid, sid, f"P_{sess}_{p_idx}", bug, ans, corr, pred, conf, db_path=db_path)
-                records.append({"learner_id": lid, "session_id": sid, "correct": corr})
-    return records
-
-
-# ==============================================================================
 # SECTION 9: STANDALONE SELF-TEST & VERIFICATION PIPELINE
 # ==============================================================================
 

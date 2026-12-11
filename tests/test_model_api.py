@@ -57,13 +57,12 @@ def test_unavailable_model_returns_503(monkeypatch):
     assert response.get_json()["status"] == "model_unavailable"
 
 
-def test_online_training_is_disabled():
-    client = app.test_client()
-
-    response = client.post("/api/llm/train")
-
-    assert response.status_code == 410
-    assert response.get_json()["status"] == "disabled"
+def test_online_training_route_is_gone():
+    """Training runs offline (LLM/train/); the app has no route that pretends to train."""
+    rules = {r.rule: r.methods for r in app.url_map.iter_rules()}
+    assert "/api/llm/train" not in rules
+    status = app.test_client().get("/api/llm/train/status").get_json()
+    assert status["status"] == "offline_training"
 
 
 def _serve_stub_model():

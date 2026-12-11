@@ -1,6 +1,6 @@
 /* Shared setup for the WebGL scenes: lazy three.js, capped pixel ratio, renders only while visible. */
 export const calm = window.sikoraPrefs?.calm ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const loadThree = () => import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js');
+export const loadThree = () => import('/vendor/three-0.170.0.module.min.js')  // self-hosted copy of three@0.170.0, see vendor/README.md;
 export function makeStage(THREE, canvas, box, draw) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));

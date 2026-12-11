@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional, Tuple
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session, stream_with_context
 
 from backend import answer_keys, auth, explain_back, backend_code, gamification, practice_lab, training_store, indic_tutor
-from backend.llm_engine import llm_engine
+from backend.llm_engine import llm_engine, llm_only
 from backend.security.guard import prompt_guard
 from backend.security.sanitizer import (
     sanitize_input_text,
@@ -61,6 +61,7 @@ register_humex(app)
 backend_code.init_db()
 
 
+_LONG_CACHE_PREFIXES = ("/vendor/",)  # file names carry the version, so they never change in place
 _LONG_CACHE_SUFFIXES = (".glb", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".woff2")
 
 
@@ -71,7 +72,7 @@ def add_cache_headers(response):
     path = request.path
     if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
-    elif path.lower().endswith(_LONG_CACHE_SUFFIXES):
+    elif path.lower().endswith(_LONG_CACHE_SUFFIXES) or path.startswith(_LONG_CACHE_PREFIXES):
         response.headers["Cache-Control"] = "public, max-age=86400"
     else:
         response.headers["Cache-Control"] = "no-cache"
@@ -134,6 +135,17 @@ def index():
 @app.get("/<any('code.html','code.css','code.js','workspace-switch.js','workspace-switch.css','bubu.glb','bubu-portrait.png','party-m.glb','party-m-portrait.png','pixel-hand.png'):asset>")
 def workspace_asset(asset):
     return send_from_directory(UI_DIR, asset)
+
+
+# Third-party libraries, self-hosted so the page loads no scripts from other hosts. Each file is pinned:
+# the pages load it with an integrity hash, and tests/test_vendor_scripts.py checks the hash matches.
+VENDOR_FILES = ("supabase-js-2.118.0.umd.js", "model-viewer-4.0.0.min.js", "three-0.170.0.module.min.js",
+                "gsap-3.12.5.min.js", "ScrollTrigger-3.12.5.min.js")
+
+
+@app.get("/vendor/<any(" + ",".join(repr(f) for f in VENDOR_FILES) + "):name>")
+def vendor_script(name):
+    return send_from_directory(UI_DIR / "vendor", name, mimetype="text/javascript")
 
 
 @app.get("/login")
@@ -220,21 +232,21 @@ def ready():
 def backend_status():
     llm_stat = llm_engine.status()
     # When running locally in hybrid / diagnostic mode, the tutor engine is online and ready
-    llm_only = os.getenv("LLM_ONLY_MODEL", "0").strip().lower() in ("1", "true", "yes")
+    model_only = llm_only()
     model_state = llm_stat.get("modelState")
     if not model_state or model_state == "offline":
-        model_state = "ready" if (llm_stat.get("loaded") or not llm_only) else "offline"
+        model_state = "ready" if (llm_stat.get("loaded") or not model_only) else "offline"
 
     return jsonify({
         "status": "online",
-        "liveAiEnabled": bool(llm_stat["loaded"] or not llm_only),
+        "liveAiEnabled": bool(llm_stat["loaded"] or not model_only),
         "model": llm_stat["model"] if llm_stat.get("loaded") else "Sikora Cognitive Math Engine (Hybrid/Diagnostic)",
-        "llmLoaded": bool(llm_stat["loaded"] or not llm_only),
+        "llmLoaded": bool(llm_stat["loaded"] or not model_only),
         "llmError": llm_stat["error"],
         "mode": llm_stat.get("mode") or "Cognitive Socratic Engine (Hybrid/Diagnostic)",
         "remoteBackend": llm_stat.get("remoteBackend"),
         "agents": llm_stat.get("agents"),
-        "modelOnly": llm_only,
+        "modelOnly": model_only,
         "modelState": model_state,
         "trainingMode": "offline_kaggle",
         "trainingSamplesCollected": (
@@ -1187,18 +1199,6 @@ def export_dataset():
             mimetype="application/x-jsonlines",
             headers={"Content-Disposition": "attachment;filename=misconception_training_dataset.jsonl"},
         )
-
-
-@app.post("/api/llm/train")
-def trigger_training():
-    return jsonify({
-        "status": "disabled",
-        "message": (
-            "Online training is disabled. "
-            "Export the collected dataset and run real LoRA "
-            "training in your Kaggle training workflow."
-        ),
-    }), 410
 
 
 @app.post("/api/python/debug")

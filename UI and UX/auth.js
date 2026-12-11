@@ -1,7 +1,7 @@
 /* Sikora AI - Supabase sign-in shared by index.html and login.html.
  *
  * Needs (loaded before this file):
- *   https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js
+ *   /vendor/supabase-js-2.118.0.umd.js (self-hosted, pinned with an integrity hash)
  *   /config.js   -> window.SUPABASE_CONFIG = { url, key }  (public project URL + publishable key)
  *
  * Exposes window.tutorAuth with the client, session helpers, an authenticated fetch for the Flask API,

@@ -32,6 +32,12 @@ This project integrates the enterprise-grade **ECC Agentic Security Suite** to e
 | Learners can only **read** scores in Supabase; the server writes them with the secret key after grading | `supabase/migrations/20261210120000_server_authoritative_scores.sql`, `backend/supabase_db.py` | `tests/test_rls_migrations.py` (real PostgreSQL) |
 | Learner requests never use `SUPABASE_SECRET_KEY` | `backend/supabase_db.py` (`_user_headers` vs `_service_headers`) | `test_learner_requests_never_use_the_server_secret_key` |
 
+### 1a-bis. Browser scripts
+
+Pages load scripts only from this server: third-party libraries are self-hosted in `UI and UX/vendor/` and loaded
+with `integrity` hashes, and the CSP `script-src` lists no other host. There is no in-browser Python runtime;
+learner code is run and graded only by the server sandbox. Checked by `tests/test_vendor_scripts.py`.
+
 ### 1b. The code sandbox
 
 Learner code runs in `backend/sandbox.py` with four layers: a static check that rejects underscore names,
