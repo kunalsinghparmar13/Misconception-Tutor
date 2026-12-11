@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 import uuid
 
-from backend import gamification
+from backend import backend_code, gamification
 from backend.api import app
 
 
@@ -117,30 +117,32 @@ def test_gamification_api_routes(client):
     assert "streak" in data
     assert "daily_challenge" in data
 
-    # 2. Daily Challenge fetch
+    # 2. Daily Challenge fetch: the browser sees the problem, never its answer
     dc_res = client.get(f"/api/daily-challenge?learner_id={gamer_id}")
     assert dc_res.status_code == 200
     dc = dc_res.get_json()
     assert "target_misc" in dc
+    assert set(dc["problem"]) <= {"text", "operation", "difficulty"}
 
-    # 3. Daily Challenge submit
-    sub_res = client.post("/api/daily-challenge/submit", json={
-        "learner_id": gamer_id,
-        "answer": "5/12",
-        "expected_answer": "5/12",
-        "target_misc": "M1_add_across",
-    })
+    # 3. Daily Challenge submit: graded against the stored problem, once per day
+    learner = data["learner_id"]
+    conn = backend_code.get_connection()
+    stored = gamification.todays_challenge_key(conn, learner)
+    conn.close()
+    sub_res = client.post("/api/daily-challenge/submit", json={"answer": stored["problem"]["correct_answer"]})
     assert sub_res.status_code == 200
     sub_data = sub_res.get_json()
     assert sub_data["correct"] is True
     assert sub_data["completed"] is True
     assert sub_data["xp_earned"] > 0
+    again = client.post("/api/daily-challenge/submit", json={"answer": stored["problem"]["correct_answer"]})
+    assert again.status_code == 409
 
     # 4. Explain-It-Back submit
     exp_res = client.post("/api/explain-back", json={
         "learner_id": gamer_id,
         "misconception": "Adding across fractions",
-        "explanation": "Because fractions represent proportional parts of a whole, they must share a common denominator before their numerators can be combined.",
+        "explanation": "Because fractions represent proportional parts of a whole, they must share a common denominator before their numerators can be combined, so you should first rewrite both with the same denominator.",
         "subject": "Mathematics",
     })
     assert exp_res.status_code == 200

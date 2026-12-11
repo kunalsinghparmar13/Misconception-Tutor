@@ -74,7 +74,8 @@ def test_sync_endpoint_returns_practice_set_in_ui_shape(client):
     res = client.post("/api/tutor", json={"question": "Why is 1/4 + 1/6 = 1/5 wrong?", "subject": "Mathematics"})
     assert res.status_code == 200
     q = res.get_json()["practice_set"]["questions"][0]
-    assert {"id", "prompt", "type", "correct_answer", "target_misconception", "verified"} <= set(q)
+    assert {"id", "prompt", "type", "target_misconception", "verified"} <= set(q)
+    assert not {"correct_answer", "correct_code", "expected_output", "explanation"} & set(q)  # answers stay server-side
 
 
 def test_stream_reports_offline_model_without_inventing_text(client):
@@ -113,7 +114,7 @@ def test_code_practice_is_graded_by_running_the_learners_code(client):
     res = client.post("/api/tutor", json={"question": "print(total)\nwhy does this fail?", "subject": "Python"})
     assert res.status_code == 200
     q = res.get_json()["practice_set"]["questions"][0]
-    assert q["type"] == "code" and q["verified"] is True and q["expected_output"] == "5"
+    assert q["type"] == "code" and q["verified"] is True and "expected_output" not in q
     ok = client.post("/api/practice/submit", json={"practice_id": q["id"], "subject": "Python", "answer": "total = 5\nprint(total)", "misconception": "m"})
     assert ok.get_json()["correct"] is True
     runs_but_wrong = client.post("/api/practice/submit", json={"practice_id": q["id"], "subject": "Python", "answer": "print(1)", "misconception": "m"})

@@ -27,6 +27,7 @@ ADMIN_PATHS = frozenset({
     "/api/security/audit",
     "/api/llm/dataset",
     "/api/llm/dataset/export",
+    "/api/teacher/analytics",
 })
 
 # Resource-intensive endpoints requiring stricter rate limit bounds

@@ -17,96 +17,104 @@ def client():
         yield c
 
 
-def test_learner_sessions_crud(client):
-    """Verifies listing, creating, retrieving, and deleting library study sessions."""
-    # List sessions (should have seed data)
-    res = client.get("/api/learner/sessions?learner_id=test_student")
-    assert res.status_code == 200
-    data = res.get_json()
-    assert "sessions" in data
-    assert len(data["sessions"]) >= 3
+def _key_for(problem_id):
+    """Read a problem's answer key straight from the server's database (what a correct learner would know)."""
+    from backend import answer_keys, backend_code
 
-    # Create new session
+    conn = backend_code.get_connection()
+    row = conn.execute("SELECT learner_id FROM answer_keys WHERE id = ?", (problem_id,)).fetchone()
+    key = answer_keys.fetch(conn, problem_id, row["learner_id"])
+    conn.close()
+    return key
+
+
+def test_learner_sessions_crud(client):
+    """A new learner starts empty, and can create, read and delete their own sessions."""
+    res = client.get("/api/learner/sessions")
+    assert res.status_code == 200
+    assert res.get_json()["sessions"] == []
+
     payload = {
-        "learner_id": "test_student",
         "question": "How do I invert a binary tree in Python?",
         "subject": "Python",
         "misconception": "In-place mutation vs returning root",
-        "result": {
-            "explain": "Swap left and right children recursively.",
-            "solve": "root.left, root.right = invert(root.right), invert(root.left)",
-        }
+        "result": {"explain": "Swap left and right children recursively."},
     }
     create_res = client.post("/api/learner/sessions", json=payload)
     assert create_res.status_code == 201
-    created = create_res.get_json()
-    assert created["success"] is True
-    sid = created["id"]
+    sid = create_res.get_json()["id"]
 
-    # Retrieve single session
-    get_res = client.get(f"/api/learner/sessions/{sid}")
-    assert get_res.status_code == 200
-    sess_data = get_res.get_json()
+    listed = client.get("/api/learner/sessions").get_json()["sessions"]
+    assert [s["id"] for s in listed] == [sid]
+    sess_data = client.get(f"/api/learner/sessions/{sid}").get_json()
     assert sess_data["question"] == payload["question"]
     assert sess_data["result"]["explain"] == payload["result"]["explain"]
 
-    # Delete session
-    del_res = client.delete(f"/api/learner/sessions/{sid}?learner_id=test_student")
+    del_res = client.delete(f"/api/learner/sessions/{sid}")
     assert del_res.status_code == 200
-    assert del_res.get_json()["success"] is True
+    assert client.get(f"/api/learner/sessions/{sid}").status_code == 404
+    assert client.delete(f"/api/learner/sessions/{sid}").status_code == 404
 
 
 def test_practice_catalog_and_generation(client):
-    """Verifies practice lab catalog, problem generation, and answer verification."""
-    # Catalog
-    res = client.get("/api/practice/catalog")
-    assert res.status_code == 200
-    modules = res.get_json()["modules"]
-    assert len(modules) >= 6
+    """Catalog by subject; generated problems carry no answer; grading uses the stored key."""
+    catalog = client.get("/api/practice/catalog").get_json()
+    topics = [t for c in catalog["categories"] for t in c["topics"]]
+    assert {t["id"] for t in topics} >= {"math_quadratic", "math_fractions", "py_recursion"}
 
-    # Generate question
-    gen_res = client.post("/api/practice/generate", json={"topic_id": "math_quadratic"})
-    assert gen_res.status_code == 200
-    prob = gen_res.get_json()["problem"]
-    assert "prompt" in prob
-    assert prob["topic_id"] == "math_quadratic"
+    prob = client.post("/api/practice/generate", json={"topic_id": "math_quadratic"}).get_json()["problem"]
+    assert prob["topic_id"] == "math_quadratic" and prob["prompt"]
+    assert not {"expected_answer", "solution", "answer"} & set(prob)
 
-    # Verify correct answer
-    verify_res = client.post("/api/practice/verify", json={
-        "problem_id": prob["id"],
-        "user_answer": prob["expected_answer"],
-        "expected_answer": prob["expected_answer"],
-        "topic_id": "math_quadratic",
-        "subject": "Mathematics",
-    })
-    assert verify_res.status_code == 200
-    v_data = verify_res.get_json()
-    assert v_data["correct"] is True
-    assert "mastery_increase" in v_data
+    wrong = client.post("/api/practice/verify", json={"problem_id": prob["id"], "answer": "(x + 100)(x + 1)"}).get_json()
+    assert wrong["correct"] is False
+    answer = _key_for(prob["id"])["solution"].split("=")[1]
+    right = client.post("/api/practice/verify", json={"problem_id": prob["id"], "answer": answer}).get_json()
+    assert right["correct"] is True
+    assert right["xp"]["xp_earned"] > 0
+    again = client.post("/api/practice/verify", json={"problem_id": prob["id"], "answer": answer}).get_json()
+    assert again["correct"] is True and again["xp"] is None  # no second payout
 
 
 def test_learner_dashboard_data(client):
-    """Verifies learner analytics, weekly goal, active streak, and BKT concept masteries."""
-    res = client.get("/api/learner/dashboard?learner_id=test_student")
-    assert res.status_code == 200
-    data = res.get_json()
-    assert "weekly_goal" in data
-    assert "streak" in data
-    assert "concept_mastery" in data
-    assert len(data["concept_mastery"]) >= 5
+    """A new learner sees no invented numbers; real practice then shows up."""
+    data = client.get("/api/learner/dashboard").get_json()
+    assert data["has_activity"] is False
+    assert data["concept_mastery"] == []
+    assert data["overall_accuracy"] is None
+    assert data["slips_diagnosed"] == 0
+    assert data["stats"] == {"total_sessions": 0, "practice_problems_solved": 0, "accuracy_rate": None}
+    assert data["recent_misconceptions"] == []
+
+    prob = client.post("/api/practice/generate", json={"topic_id": "py_mutability"}).get_json()["problem"]
+    client.post("/api/practice/verify", json={"problem_id": prob["id"], "answer": prob["starter_code"]})
+    data = client.get("/api/learner/dashboard").get_json()
+    assert data["has_activity"] is True
+    assert data["stats"]["practice_problems_solved"] == 1
+    assert data["overall_accuracy"] == 0
+    assert [c["key"] for c in data["concept_mastery"]] == ["py_mutable_default"]
 
 
 def test_notifications_route(client):
-    """Verifies notification listing and mark-as-read."""
-    res = client.get("/api/notifications?learner_id=test_student")
-    assert res.status_code == 200
-    data = res.get_json()
-    assert "notifications" in data
-    assert len(data["notifications"]) >= 1
+    """Notifications are per learner, and marking all as read touches only your own."""
+    from backend import backend_code
 
-    read_res = client.post("/api/notifications/read", json={"id": "all"})
-    assert read_res.status_code == 200
-    assert read_res.get_json()["success"] is True
+    me = client.get("/api/notifications").get_json()
+    assert me["notifications"] == []
+    with api.app.test_client() as other:
+        other.get("/api/notifications")
+        other_id = other.get("/api/gamification/profile").get_json()["learner_id"]
+    my_id = client.get("/api/gamification/profile").get_json()["learner_id"]
+    backend_code.add_notification(my_id, "Hi", "Yours", notif_id=f"n_{my_id}")
+    backend_code.add_notification(other_id, "Hi", "Theirs", notif_id=f"n_{other_id}")
+
+    mine = client.get("/api/notifications").get_json()
+    assert [n["message"] for n in mine["notifications"]] == ["Yours"] and mine["unread_count"] == 1
+    assert client.post("/api/notifications/read", json={"id": "all"}).get_json()["updated"] == 1
+    conn = backend_code.get_connection()
+    theirs = conn.execute("SELECT read_status FROM learner_notifications WHERE learner_id = ?", (other_id,)).fetchone()
+    conn.close()
+    assert theirs["read_status"] == 0
 
 
 def test_context_upload(client):

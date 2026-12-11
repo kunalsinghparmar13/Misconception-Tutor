@@ -12,7 +12,23 @@
   // Signed-in learners only (auth.js). Without Supabase configured the page still works for local testing.
   const auth = window.tutorAuth || null;
   const user = auth ? await auth.requireUser() : null;
-  const apiFetch = auth ? auth.apiFetch : fetch.bind(window);
+  const rawFetch = auth ? auth.apiFetch : fetch.bind(window);
+  /** GET requests are retried twice on a network error or a 502/503/504 (short backoff); others are sent once,
+   *  because repeating a POST could repeat its effect. */
+  async function apiFetch(url, options = {}) {
+    const method = String(options.method || 'GET').toUpperCase();
+    const attempts = method === 'GET' ? 3 : 1;
+    for (let i = 1; ; i++) {
+      try {
+        const res = await rawFetch(url, options);
+        if (i < attempts && [502, 503, 504].includes(res.status)) throw new Error(`HTTP ${res.status}`);
+        return res;
+      } catch (err) {
+        if (i >= attempts || (err && err.name === 'AbortError')) throw err;
+        await new Promise((r) => setTimeout(r, 400 * i));
+      }
+    }
+  }
 
   const MAX_CHARS = 4000;
   const textarea = document.getElementById('composer-input');
@@ -42,10 +58,28 @@
     }
   }
 
-  /** The subject card the learner picked in index.html ('math' or 'python'). */
-  function activeSubject() {
+  /** The subject card the learner picked in index.html ('math' or 'python'), if any. */
+  function selectedSubject() {
     const card = document.querySelector('.subject.selected');
-    return card && card.dataset.subject === 'math' ? 'Mathematics' : 'Python';
+    if (!card) return null;
+    return card.dataset.subject === 'math' ? 'Mathematics' : 'Python';
+  }
+
+  /** Work the subject out from the question itself; the selected card only breaks a tie. */
+  function detectSubject(question) {
+    const q = question || '';
+    const code = [/\bdef\s+\w+\s*\(/, /\bprint\s*\(/, /\bimport\s+\w+/, /```/, /Traceback|Error:/,
+      /\bpython\b/i, /\b(list|dict|tuple|recursion|index|loop|variable|function)\b/i, /\n\s{2,}\S/, /\breturn\b/]
+      .filter((re) => re.test(q)).length;
+    const maths = [/\d+\s*\/\s*\d+/, /[=+\-×÷*^]\s*\d/, /\bx\s*[²^]/, /\b(solve|factor|factori[sz]e|integral|integrate|derivative|fraction|equation|simplify)\b/i, /[∫√π]/]
+      .filter((re) => re.test(q)).length;
+    if (code > maths) return 'Python';
+    if (maths > code) return 'Mathematics';
+    return selectedSubject() || 'Mathematics';
+  }
+
+  function activeSubject() {
+    return selectedSubject() || 'Mathematics';
   }
 
   function setHint(text) {
@@ -458,14 +492,11 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            learner_id: learnerId(),
-            session_id: `practice_${Date.now()}`,
+            session_id: currentSessionId,
             practice_id: q.id,
             subject: q.subject,
             misconception: q.target_misconception,
             answer: input.value,
-            correct_answer: q.correct_answer,
-            reference_code: q.code,
           }),
         });
         const payload = await res.json();
@@ -476,29 +507,19 @@
         box.setAttribute('data-solution', '1');
         box.appendChild(el('div', 't-label', isCode ? 'Correct code' : 'Correct answer'));
         if (isCode) {
-          box.appendChild(codeBlock(payload.correct_code || q.correct_code || 'No reference solution available.'));
+          box.appendChild(codeBlock(payload.correct_code || 'No reference solution available.'));
           if (payload.error) box.appendChild(el('p', 't-bad', `Your code failed: ${payload.error}`));
           else if (payload.your_output !== undefined && !payload.correct) {
             box.appendChild(el('p', 't-muted', `Your output: ${payload.your_output || '(nothing)'}  |  expected: ${payload.expected_output || '(nothing)'}`));
           }
         } else {
-          box.appendChild(el('p', 't-final-inline', payload.correct_answer || q.correct_answer || ''));
+          box.appendChild(el('p', 't-final-inline', payload.correct_answer || ''));
         }
         if (payload.explanation) box.appendChild(el('p', 't-muted', payload.explanation));
         card.appendChild(box);
-        if (auth) {
-          auth.savePracticeAttempt({
-            session_id: currentSessionId,
-            practice_id: q.id,
-            set_id: q.set_id,
-            misconception: q.target_misconception,
-            answer: input.value,
-            correct: payload.correct,
-          });
-        }
         if (onRound && payload.round) onRound(payload.round);
-        if (payload.correct) {
-          showXpToast(15, 'Practice Correct! +15 XP ⭐');
+        if (payload.xp && payload.xp.xp_earned) {
+          showXpToast(payload.xp.xp_earned, 'Practice correct ⭐');
         }
         loadGamificationProfile();
       } catch (error) {
@@ -614,7 +635,7 @@
     const question = textarea.value.trim().slice(0, MAX_CHARS);
     if (!question) { textarea.focus(); return; }
     if (busy) return;
-    const subject = activeSubject();
+    const subject = detectSubject(question);
     currentSessionId = null;
     textarea.value = '';
     textarea.dispatchEvent(new Event('input')); // index.html resizes the box and greys out Send
@@ -657,43 +678,14 @@
         stopPanels();
         setHint('The tutor stopped · Try again in a minute');
       } else if (state.result) {
-        history.unshift({ question, subject });
+        history.unshift({ question, subject, created_at: new Date().toISOString() });
         renderHistory();
         const r = state.result;
 
-        // Persist to SQLite backend
-        try {
-          await apiFetch('/api/learner/sessions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              learner_id: learnerId(),
-              question,
-              subject,
-              misconception: r.misconception || 'Diagnosed misconception',
-              result: {
-                agents: r.agents || null,
-                practice_set: r.practice_set || null,
-                answer: r.answer || null,
-                model: r.model || null,
-              }
-            })
-          });
-        } catch (e) { /* non-blocking */ }
-
-        if (auth) {
-          currentSessionId = await auth.saveSession({
-            question,
-            subject,
-            misconception: r.misconception,
-            sample_id: r.sample_id,
-            result: {
-              agents: r.agents || null,
-              practice_set: r.practice_set || null,
-              answer: r.answer || null,
-              model: r.model || null,
-            },
-          });
+        // The server saved this session once, under r.session_id; saving it again here would duplicate it.
+        currentSessionId = r.session_id || null;
+        if (r.requested_language && r.localized === false) {
+          showToast('The tutor could not translate this answer right now, so it is shown in English.');
         }
         setHint('Done · Ask a follow-up or try the practice problems');
         loadProgress(true);
@@ -722,20 +714,38 @@
   // ---------------------------------------------------------------- sidebar + status
   function renderHistory() {
     const box = document.querySelector('.recent');
-    if (!box || !history.length) return;
-    box.replaceChildren();
-    history.slice(0, 8).forEach((item) => {
-      const b = el('button', '', item.question.split('\n')[0]);
-      b.type = 'button';
-      b.title = item.question;
-      b.addEventListener('click', () => {
-        window.switchView('overview');
-        textarea.value = item.question;
-        textarea.dispatchEvent(new Event('input'));
-        textarea.focus();
+    const rightList = document.getElementById('recent-questions-list');
+    if (!history.length) return;
+    const restage = (item) => {
+      window.switchView('overview');
+      textarea.value = item.question;
+      textarea.dispatchEvent(new Event('input'));
+      textarea.focus();
+    };
+    if (box) {
+      box.replaceChildren();
+      history.slice(0, 8).forEach((item) => {
+        const b = el('button', '', item.question.split('\n')[0]);
+        b.type = 'button';
+        b.title = item.question;
+        b.addEventListener('click', () => restage(item));
+        box.appendChild(b);
       });
-      box.appendChild(b);
-    });
+    }
+    if (rightList) {
+      rightList.replaceChildren();
+      history.slice(0, 3).forEach((item) => {
+        const row = el('button', 'session');
+        row.type = 'button';
+        const text = el('span');
+        text.appendChild(el('strong', '', item.question.split('\n')[0].slice(0, 60)));
+        const when = item.created_at ? new Date(item.created_at) : null;
+        text.appendChild(el('small', '', [item.subject, when && !isNaN(when) ? when.toLocaleDateString() : ''].filter(Boolean).join(' · ')));
+        row.appendChild(text);
+        row.addEventListener('click', () => restage(item));
+        rightList.appendChild(row);
+      });
+    }
   }
 
   async function loadRecentSessions() {
@@ -744,7 +754,7 @@
       const data = await res.json();
       if (data && data.sessions && data.sessions.length) {
         history.length = 0;
-        data.sessions.forEach((s) => history.push({ question: s.question, subject: s.subject }));
+        data.sessions.forEach((s) => history.push({ question: s.question, subject: s.subject, created_at: s.created_at }));
         renderHistory();
       }
     } catch (e) {}
@@ -834,14 +844,7 @@
       const button = document.getElementById(id);
       if (button) button.addEventListener('click', () => auth.signOut());
     });
-    const past = await auth.recentSessions(8);
-    const box = document.querySelector('.recent');
-    if (box) {
-      box.replaceChildren();
-      if (!past.length) box.appendChild(el('p', 't-muted t-recent-empty', 'Your questions will appear here.'));
-    }
-    past.reverse().forEach((row) => history.unshift({ question: row.question, subject: row.subject }));
-    renderHistory();
+    // Recent questions come from loadRecentSessions() (one request for both lists).
   }
 
   // ==========================================================================
@@ -1016,31 +1019,32 @@
     if (!topicsEl) return;
     try {
       const res = await apiFetch('/api/practice/catalog');
-      const catalog = await res.json();
-      // The API returns {total_modules, modules:[{id, title, subject, difficulty}]}.
-      practiceCatalog = catalog.modules || [];
+      if (!res.ok) throw new Error('catalog');
+      const data = await res.json();
+      practiceCatalog = data.categories || [];
       topicsEl.replaceChildren();
-      practiceCatalog.forEach((topic) => {
-        const pill = el('button', 'practice-pill' + (currentPracticeTopic && currentPracticeTopic.id === topic.id ? ' active' : ''), topic.title);
-        pill.type = 'button';
-        pill.dataset.topic = topic.id;
-        pill.dataset.subject = topic.subject;
-        pill.addEventListener('click', () => {
-          document.querySelectorAll('.practice-pill').forEach(p => p.classList.remove('active'));
-          pill.classList.add('active');
-          currentPracticeTopic = topic;
-          generatePracticeProblem(topic.id);
+      practiceCatalog.forEach((cat) => {
+        cat.topics.forEach((topic) => {
+          const pill = el('button', 'practice-pill' + (currentPracticeTopic && currentPracticeTopic.id === topic.id ? ' active' : ''), topic.name);
+          pill.type = 'button';
+          pill.title = topic.description || '';
+          pill.addEventListener('click', () => {
+            document.querySelectorAll('.practice-pill').forEach(p => p.classList.remove('active'));
+            pill.classList.add('active');
+            currentPracticeTopic = topic;
+            generatePracticeProblem(topic.id);
+          });
+          topicsEl.appendChild(pill);
         });
-        topicsEl.appendChild(pill);
       });
-      if (!currentPracticeTopic && practiceCatalog[0]) {
-        currentPracticeTopic = practiceCatalog[0];
+      if (!currentPracticeTopic && practiceCatalog[0] && practiceCatalog[0].topics[0]) {
+        currentPracticeTopic = practiceCatalog[0].topics[0];
         const firstPill = topicsEl.querySelector('.practice-pill');
         if (firstPill) firstPill.classList.add('active');
         generatePracticeProblem(currentPracticeTopic.id);
       }
     } catch (e) {
-      topicsEl.textContent = 'Could not load practice catalog.';
+      topicsEl.textContent = 'Could not load the practice topics. Check your connection and open this tab again.';
     }
   }
 
@@ -1055,33 +1059,32 @@
     const solutionInput = document.getElementById('practice-solution-input');
 
     if (feedbackWrap) feedbackWrap.hidden = true;
-    if (solutionInput) solutionInput.value = '';
-
+    currentPracticeProblem = null;
     try {
-      if (promptEl) promptEl.textContent = 'Generating adaptive challenge…';
+      if (promptEl) promptEl.textContent = 'Making a new problem…';
       const res = await apiFetch('/api/practice/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic_id: topicId, learner_id: learnerId() })
+        body: JSON.stringify({ topic_id: topicId })
       });
-      if (!res.ok) throw new Error('generate failed');
-      const problem = (await res.json()).problem;
+      const data = await res.json();
+      if (!res.ok || !data.problem) throw new Error(data.error || 'generate');
+      const problem = data.problem;
       currentPracticeProblem = problem;
-      if (titleEl) titleEl.textContent = problem.title || (currentPracticeTopic ? currentPracticeTopic.title : 'Practice Challenge');
-      if (subtagEl) subtagEl.textContent = problem.subject || 'Curriculum';
-      if (diffEl) diffEl.textContent = problem.difficulty || (currentPracticeTopic && currentPracticeTopic.difficulty) || 'Medium';
+      if (titleEl) titleEl.textContent = problem.title || (currentPracticeTopic ? currentPracticeTopic.name : 'Practice');
+      if (subtagEl) subtagEl.textContent = problem.subject || '';
+      if (diffEl) diffEl.textContent = problem.difficulty || '';
       if (promptEl) promptEl.textContent = problem.prompt || '';
-      // The starter is only shown for code: for maths it would give the answer away.
+      if (solutionInput) {
+        solutionInput.value = problem.starter_code || '';
+        solutionInput.placeholder = problem.subject === 'Python' ? 'Fix the code here…' : 'Type your answer, for example 5/12';
+      }
       if (starterWrap && starterCode) {
-        if (problem.subject === 'Python' && problem.starter) {
-          starterCode.textContent = problem.starter;
-          starterWrap.hidden = false;
-        } else {
-          starterWrap.hidden = true;
-        }
+        starterCode.textContent = problem.starter_code || '';
+        starterWrap.hidden = !problem.starter_code;
       }
     } catch (e) {
-      if (promptEl) promptEl.textContent = 'Failed to generate practice challenge. Please retry.';
+      if (promptEl) promptEl.textContent = 'Could not make a problem. Please try again.';
     }
   }
 
@@ -1092,46 +1095,40 @@
     if (!solutionInput || !currentPracticeProblem) return;
     const answer = solutionInput.value.trim();
     if (!answer) {
-      showToast('Please type your solution before verifying.');
+      showToast('Please type your solution before checking it.');
       solutionInput.focus();
       return;
     }
-
     try {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Evaluating with BKT…';
+      submitBtn.textContent = 'Checking…';
       const res = await apiFetch('/api/practice/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic_id: currentPracticeProblem.topic_id || (currentPracticeTopic ? currentPracticeTopic.id : 'quadratic_factoring'),
-          problem_id: currentPracticeProblem.id,
-          subject: currentPracticeProblem.subject,
-          user_answer: answer,
-          expected_answer: currentPracticeProblem.expected_answer,
-          solution: currentPracticeProblem.solution,
-          learner_id: learnerId(),
-        })
+        body: JSON.stringify({ problem_id: currentPracticeProblem.id, answer })
       });
-      if (!res.ok) throw new Error('verify failed');
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'verify');
       if (feedbackWrap) {
         feedbackWrap.className = 'practice-feedback ' + (data.correct ? 'is-pass' : 'is-fail');
         feedbackWrap.replaceChildren();
-        feedbackWrap.appendChild(el('h4', '', data.correct ? '✓ Solution Verified! Great Thinking.' : '✕ Needs Revision · Check the Gap'));
+        feedbackWrap.appendChild(el('h4', '', data.correct ? '✓ Correct' : '✕ Not yet'));
         feedbackWrap.appendChild(el('p', '', data.feedback));
-        if (!data.correct && data.expected_solution) {
-          feedbackWrap.appendChild(el('p', 't-muted', data.expected_solution));
+        if (data.details) feedbackWrap.appendChild(el('pre', 't-muted', data.details));
+        if (data.solution) {
+          feedbackWrap.appendChild(el('div', 't-label', 'Worked solution'));
+          feedbackWrap.appendChild(codeBlock(data.solution));
         }
-        if (data.updated_mastery !== undefined) {
-          const mPct = Math.round(data.updated_mastery * 100);
-          feedbackWrap.appendChild(el('div', 'tag', `Updated Concept Mastery: ${mPct}% (BKT updated)`));
+        if (typeof data.updated_mastery === 'number') {
+          feedbackWrap.appendChild(el('div', 'tag', `Mastery of this idea: ${Math.round(data.updated_mastery * 100)}%`));
         }
         feedbackWrap.hidden = false;
       }
+      if (data.xp && data.xp.xp_earned) showXpToast(data.xp.xp_earned, 'Practice solved ⭐');
       loadProgress(true);
+      loadGamificationProfile();
     } catch (e) {
-      showToast('Evaluation service temporarily unavailable.');
+      showToast(e.message && e.message !== 'verify' ? e.message : 'Could not check your answer right now.');
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Verify Solution';
@@ -1204,14 +1201,32 @@
     renderProgressGraph();
   }));
 
-  async function loadProgress(background = false) {
+  // One dashboard request feeds the Progress view, the XP / streak header and the daily challenge.
+  // Calls made while a request is in flight share it instead of sending another.
+  let progressInFlight = null;
+  function loadProgress(background = false) {
+    if (!progressInFlight) {
+      progressInFlight = loadProgressOnce(background).finally(() => { progressInFlight = null; });
+    }
+    return progressInFlight;
+  }
+
+  async function loadProgressOnce(background) {
     try {
-      const res = await apiFetch(`/api/learner/dashboard?learner_id=${encodeURIComponent(learnerId())}`);
+      const res = await apiFetch('/api/learner/dashboard');
       if (!res.ok) throw new Error('Progress request failed');
       const data = await res.json();
       if (!data) throw new Error('Progress response was empty');
       graphData = data;
       renderProgressGraph();
+      renderNudge(data.recommended_practice);
+      renderRhythm(data.streak && data.streak.week_days);
+      renderGamification({
+        xp: data.xp,
+        streak: { current_streak: data.streak && data.streak.current_streak_days,
+                  freezes_available: data.streak && data.streak.freezes_available },
+        daily_challenge: data.daily_challenge,
+      });
 
       const gGoal = document.getElementById('stat-weekly-goal');
       const gNote = document.getElementById('stat-weekly-note');
@@ -1220,15 +1235,13 @@
       const gSlips = document.getElementById('stat-slips');
 
       const weekly = data.weekly_goal || {};
-      const current = Number(weekly.current !== undefined ? weekly.current : (weekly.completed !== undefined ? weekly.completed : 4)) || 4;
-      const target = Number(weekly.target || 6) || 6;
+      const current = Number(weekly.current) || 0;
+      const target = Number(weekly.target) || 6;
       if (gGoal) gGoal.textContent = `${current} / ${target}`;
-      if (gNote) gNote.textContent = `${Math.round((current / target) * 100)}% to weekly goal`;
-      const streakVal = data.streak_days !== undefined ? data.streak_days : (data.streak && data.streak.current_streak_days ? data.streak.current_streak_days : 4);
-      if (gStreak) gStreak.textContent = `${streakVal} ${Number(streakVal) === 1 ? 'Day' : 'Days'}`;
-      const accVal = data.overall_accuracy !== undefined ? data.overall_accuracy : (data.stats && data.stats.accuracy_rate ? data.stats.accuracy_rate / 100 : 0.82);
-      if (gAcc) gAcc.textContent = `${Math.round(accVal * 100)}%`;
-      if (gSlips) gSlips.textContent = `${data.slips_diagnosed !== undefined ? data.slips_diagnosed : 6}`;
+      if (gNote) gNote.textContent = `${Math.min(100, Math.round((current / target) * 100))}% to weekly goal`;
+      if (gStreak) gStreak.textContent = `${Number(data.streak_days) || 0} Days`;
+      if (gAcc) gAcc.textContent = typeof data.overall_accuracy === 'number' ? `${Math.round(data.overall_accuracy * 100)}%` : '–';
+      if (gSlips) gSlips.textContent = String(Number(data.slips_diagnosed) || 0);
 
       const railGoalRatio = document.getElementById('rail-goal-ratio');
       const railGoalMeter = document.getElementById('rail-goal-meter');
@@ -1240,18 +1253,12 @@
         railGoalNote.textContent = left === 0 ? 'Goal achieved! Fantastic consistency.' : `${left} more session${left > 1 ? 's' : ''} to hit your goal.`;
       }
 
-      const mathList = document.getElementById('mastery-math-list');
-      const pyList = document.getElementById('mastery-python-list');
       const concepts = data.bkt_concept_mastery || {};
-
-      if (mathList) {
-        mathList.replaceChildren();
-        const mathConcepts = concepts.mathematics || [
-          { concept: 'Quadratic Factoring', mastery: 0.82 },
-          { concept: 'Integration by Parts', mastery: 0.65 },
-          { concept: 'Limit Evaluation', mastery: 0.74 }
-        ];
-        mathConcepts.forEach(c => {
+      const fillMastery = (listEl, rows, emptyText) => {
+        if (!listEl) return;
+        listEl.replaceChildren();
+        if (!rows.length) { listEl.appendChild(el('p', 't-muted', emptyText)); return; }
+        rows.forEach(c => {
           const row = el('div', 'mastery-row');
           const meta = el('div', 'mastery-meta');
           meta.appendChild(el('strong', '', c.concept));
@@ -1262,40 +1269,19 @@
           fill.style.width = Math.round(c.mastery * 100) + '%';
           meter.appendChild(fill);
           row.appendChild(meter);
-          mathList.appendChild(row);
+          listEl.appendChild(row);
         });
-      }
-
-      if (pyList) {
-        pyList.replaceChildren();
-        const pyConcepts = concepts.python || [
-          { concept: 'Recursion & Memoization', mastery: 0.78 },
-          { concept: 'List Index Boundaries', mastery: 0.90 },
-          { concept: 'Default Mutable Arguments', mastery: 0.60 }
-        ];
-        pyConcepts.forEach(c => {
-          const row = el('div', 'mastery-row');
-          const meta = el('div', 'mastery-meta');
-          meta.appendChild(el('strong', '', c.concept));
-          meta.appendChild(el('span', '', Math.round(c.mastery * 100) + '%'));
-          row.appendChild(meta);
-          const meter = el('div', 'mastery-meter');
-          const fill = el('div', 'mastery-meter-fill');
-          fill.style.width = Math.round(c.mastery * 100) + '%';
-          meter.appendChild(fill);
-          row.appendChild(meter);
-          pyList.appendChild(row);
-        });
-      }
+      };
+      fillMastery(document.getElementById('mastery-math-list'), concepts.mathematics || [],
+        'Answer a maths practice problem to start tracking this.');
+      fillMastery(document.getElementById('mastery-python-list'), concepts.python || [],
+        'Fix a Python practice problem to start tracking this.');
 
       const slipsList = document.getElementById('slips-list');
       if (slipsList) {
         slipsList.replaceChildren();
-        const topSlips = data.top_misconceptions || [
-          { title: 'Signs in quadratic decomposition', occurrences: 3, rec: 'Inspect cross-terms before committing factors.' },
-          { title: 'Unmemoized exponential recursion', occurrences: 2, rec: 'Trace overlapping subproblems using a call tree.' },
-          { title: 'Off-by-one in grid neighbor index', occurrences: 1, rec: 'Bound row < H and col < W before reading index.' }
-        ];
+        const topSlips = data.top_misconceptions || [];
+        if (!topSlips.length) slipsList.appendChild(el('p', 't-muted', 'No mistakes recorded yet.'));
         topSlips.forEach(s => {
           const item = el('div', 'slip-item');
           const info = el('div');
@@ -1477,10 +1463,47 @@
     }, 3200);
   }
 
-  async function loadGamificationProfile() {
+  /** This week's real study days (from the server's streak calendar). */
+  function renderRhythm(days) {
+    const week = document.getElementById('rhythm-week');
+    const foot = document.getElementById('rhythm-foot');
+    if (!week || !Array.isArray(days)) return;
+    week.replaceChildren();
+    days.forEach((d) => {
+      const cell = el('div');
+      const mark = el('i', d.active ? 'done' : '', d.active ? '✓' : (d.today ? '•' : '·'));
+      cell.append(mark, el('label', '', d.day));
+      week.appendChild(cell);
+    });
+    const n = days.filter((d) => d.active).length;
+    if (foot) foot.textContent = n ? `${n} study day${n > 1 ? 's' : ''} this week.` : 'No study days yet this week.';
+  }
+
+  /** The adaptive recommendation: weakest concept, or one due for review. */
+  function renderNudge(rec) {
+    const title = document.getElementById('nudge-title');
+    const text = document.getElementById('nudge-text');
+    const action = document.getElementById('nudge-action');
+    if (!rec || !title || !text || !action) return;
+    title.textContent = rec.reason === 'review' ? `Time to review: ${rec.name}` : `Practise: ${rec.name}`;
+    text.textContent = rec.reason === 'review'
+      ? `You mastered this a while ago (${rec.mastery_percent}%). A quick problem keeps it fresh.`
+      : `Your mastery here is ${rec.mastery_percent}%. A few targeted problems will raise it.`;
+    action.firstChild.textContent = 'Practise now ';
+    action.onclick = () => {
+      window.switchView('practice');
+      const topic = practiceCatalog.flatMap((c) => c.topics).find((t) => t.id === rec.topic_id);
+      if (topic) { currentPracticeTopic = topic; generatePracticeProblem(topic.id); }
+    };
+  }
+
+  /** XP, streak and the daily challenge are part of the dashboard response, so this shares that request. */
+  function loadGamificationProfile() {
+    return loadProgress(true);
+  }
+
+  function renderGamification(data) {
     try {
-      const res = await apiFetch(`/api/gamification/profile?learner_id=${encodeURIComponent(learnerId())}`);
-      const data = await res.json();
       if (!data) return;
 
       // 1. Streak & Flame
@@ -1488,7 +1511,7 @@
       const streakCountEl = document.getElementById('top-streak-count');
       const freezeCountEl = document.getElementById('top-freeze-count');
       if (streakCountEl) streakCountEl.textContent = streak.current_streak || 0;
-      if (freezeCountEl) freezeCountEl.textContent = `❄️ ${streak.freezes_available || 1} Freeze`;
+      if (freezeCountEl) freezeCountEl.textContent = `❄️ ${Number(streak.freezes_available) || 0} Freeze`;
 
       // 2. XP & Level
       const xp = data.xp || {};
@@ -1498,7 +1521,7 @@
       const xpNum = document.getElementById('top-xp-num');
       if (lvlBadge) lvlBadge.textContent = `Lv ${xp.level || 1}`;
       if (lvlTitle) lvlTitle.textContent = xp.title || 'Curious Beginner';
-      if (xpMeter) xpMeter.style.width = `${xp.progress_percent || 20}%`;
+      if (xpMeter) xpMeter.style.width = `${Number(xp.progress_percent) || 0}%`;
       if (xpNum) xpNum.textContent = `${xp.total_xp || 0} XP`;
 
       // 3. Daily Challenge
@@ -1518,11 +1541,11 @@
         if (dailyForm) dailyForm.hidden = false;
         if (dailyDone) dailyDone.hidden = true;
         if (dailyPromptEl) {
-          dailyPromptEl.textContent = (currentDailyProblem && currentDailyProblem.text) ? currentDailyProblem.text : 'Solve: 1/3 + 1/4 = ?';
+          dailyPromptEl.textContent = (currentDailyProblem && currentDailyProblem.text) ? currentDailyProblem.text : 'No challenge available right now.';
         }
       }
     } catch (e) {
-      console.warn('Could not load gamification profile:', e);
+      console.warn('Could not show XP and streak:', e);
     }
   }
 
@@ -1534,33 +1557,25 @@
       const answer = input ? input.value.trim() : '';
       if (!answer) return;
 
-      const expected = (currentDailyProblem && currentDailyProblem.correct_answer) ? currentDailyProblem.correct_answer : '7/12';
-      const targetMisc = (currentDailyProblem && currentDailyProblem.target_misc) ? currentDailyProblem.target_misc : 'M1_add_across';
-
       try {
         dailySubmitBtn.disabled = true;
         dailySubmitBtn.textContent = 'Checking…';
         const res = await apiFetch('/api/daily-challenge/submit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            learner_id: learnerId(),
-            answer,
-            expected_answer: expected,
-            target_misc: targetMisc,
-          })
+          body: JSON.stringify({ answer })
         });
         const data = await res.json();
-        if (data.correct) {
-          showXpToast(data.xp_earned || 30, 'Daily Challenge Complete! 🔥');
-          const dailyForm = document.getElementById('daily-challenge-form');
-          const dailyDone = document.getElementById('daily-challenge-done');
-          if (dailyForm) dailyForm.hidden = true;
-          if (dailyDone) dailyDone.hidden = false;
+        if (!res.ok) {
+          showToast(data.error || 'Could not submit the daily challenge.');
+        } else if (data.correct) {
+          if (data.xp_earned) showXpToast(data.xp_earned, 'Daily Challenge Complete! 🔥');
         } else {
-          showToast(`Not quite (${expected} expected). Challenge logged for practice!`);
+          const why = data.explanation && data.explanation.title ? ` It looks like: ${data.explanation.title}.` : '';
+          showToast(`Not quite: the answer was ${data.expected_answer}.${why}`);
         }
         loadGamificationProfile();
+        loadProgress(true);
       } catch (err) {
         showToast('Could not submit daily challenge.');
       } finally {
@@ -1613,11 +1628,11 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            learner_id: learnerId(),
             misconception,
             explanation: text,
             subject,
             session_id: sessionId,
+            language: getTeachingLanguage(),
           })
         });
         const data = await res.json();
@@ -1625,23 +1640,27 @@
 
         // Stars row
         const starsRow = el('div', 'stars-row');
-        const numStars = data.stars || 1;
+        if (!res.ok) throw new Error(data.error || 'grade');
+        const numStars = Number(data.stars) || 0;
         for (let i = 1; i <= 3; i++) {
           const star = el('span', i <= numStars ? 'star-filled' : 'star-empty', '★');
           starsRow.appendChild(star);
         }
-        const scoreLabel = el('strong', '', ` ${numStars} of 3 Stars · +${data.xp_earned || 20} XP Earned!`);
+        const earned = Number(data.xp_earned) || 0;
+        const scoreLabel = el('strong', '', ` ${numStars} of 3 stars` + (earned ? ` · +${earned} XP` : ''));
         starsRow.appendChild(scoreLabel);
         feedbackBox.appendChild(starsRow);
 
-        const feedbackText = el('p', 'explain-feedback-text', data.feedback || 'Great effort explaining the concept.');
-        feedbackBox.appendChild(feedbackText);
+        feedbackBox.appendChild(el('p', 'explain-feedback-text', data.feedback || ''));
+        if (data.graded_by === 'rules') {
+          feedbackBox.appendChild(el('p', 't-muted', 'Graded with a simple checklist because the tutor model is offline.'));
+        }
 
         feedbackBox.hidden = false;
         btn.hidden = true;
         textarea.disabled = true;
 
-        showXpToast(data.xp_earned || 20, `${numStars}-Star Active Recall! ⭐`);
+        if (earned) showXpToast(earned, `${numStars}-star explanation ⭐`);
         loadGamificationProfile();
       } catch (err) {
         showToast('Could not grade explanation.');
@@ -1684,7 +1703,6 @@
   loadRecentSessions();
   loadNotifications();
   loadProgress(true);
-  loadGamificationProfile();
   refreshBackendStatus().then(wakeModelEarly);
-  setInterval(refreshBackendStatus, 30000);
+  setInterval(() => { if (!document.hidden) refreshBackendStatus(); }, 30000);
 })();

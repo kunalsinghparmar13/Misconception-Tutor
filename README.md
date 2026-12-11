@@ -155,10 +155,18 @@ Binds to `http://localhost:8000`. Set `LLM_BACKEND_URL` / `LLM_BACKEND_TOKEN` in
 ## 🧪 Automated Test Suite
 
 ```bash
-PYTHONPATH=src:.:LLM pytest -q      # 136 tests
+PYTHONPATH=src:.:LLM pytest -q --ignore=tests/e2e      # unit, API, security and database-policy tests
+PYTHONPATH=src:.:LLM pytest -q tests/e2e               # browser tests (needs: pip install playwright && python -m playwright install chromium)
 ```
-Covers the maths engine, buggy rules, BKT, the sandbox, the four agents (with a fake model), the model server and the API.
+Covers the maths engine, buggy rules, BKT, the sandbox (including escape attempts), sign-in and ownership on every
+API route, server-side grading, XP idempotency, the four agents (with a fake model), translation that keeps maths
+intact, the model server and the API. `tests/test_rls_migrations.py` applies every Supabase migration to a
+throwaway PostgreSQL and checks the Row Level Security policies as real learners; it needs PostgreSQL's server
+binaries and is skipped without them (as root, set `PG_TEST_USER` to an unprivileged account).
 Real-GPU inference with the adapter and the Modal deployment are **not** covered by the tests.
+
+For offline development, `AUTH_REQUIRED=0` gives each browser an anonymous learner id in a signed cookie
+(set `SECRET_KEY` to keep it across restarts). The server refuses `AUTH_REQUIRED=0` when `APP_ENV=production`.
 
 ---
 

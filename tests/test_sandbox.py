@@ -32,7 +32,7 @@ def test_infinite_loop_is_stopped():
 
 
 def test_file_access_and_dangerous_imports_are_blocked():
-    assert run_student_code("open('/etc/passwd')")["error_type"] == "NameError"
+    assert run_student_code("open('/etc/passwd')")["error_type"] == "SandboxViolation"
     for module in ("os", "subprocess", "socket", "sys"):
         res = run_student_code(f"import {module}")
         assert res["error_type"] == "ImportError", module

@@ -221,49 +221,38 @@ def test_api_llm_answer_returns_targeted_code_practice(client: FlaskClient):
 
 
 def test_api_practice_submit_and_progress(client: FlaskClient):
-    import time
-    learner_id = f"practice_submit_student_{int(time.time() * 1000)}"
-    res = client.post("/api/practice/submit", json={
-        "learner_id": learner_id,
-        "session_id": "practice_session_1",
-        "practice_id": "math_M1_add_across_1",
-        "subject": "Mathematics",
-        "misconception": "M1_add_across",
-        "answer": "5/12",
-        "correct_answer": "5/12",
-    })
+    from tutor_agents.pipeline import practice_store
+
+    data = client.post("/api/llm/answer", json={"question": "Why is 1/4 + 1/6 = 1/5 wrong?", "subject": "Mathematics"}).get_json()
+    q = data["practice_set"]["questions"][0]
+    assert "correct_answer" not in q
+    res = client.post("/api/practice/submit", json={"practice_id": q["id"], "answer": practice_store.get(q["id"])["correct_answer"]})
     assert res.status_code == 200
     assert res.get_json()["correct"] is True
 
-    progress = client.get(f"/api/practice/progress?learner_id={learner_id}")
+    progress = client.get("/api/practice/progress")
     assert progress.status_code == 200
     record = progress.get_json()["records"][0]
     assert record["attempts"] == 1
     assert record["accuracy"] == 1.0
 
+    # another learner can't answer this learner's problem
+    with client.application.test_client() as other:
+        assert other.post("/api/practice/submit", json={"practice_id": q["id"], "answer": "1/2"}).status_code == 404
 
-def test_code_practice_contains_solution_and_explanation(client: FlaskClient):
+
+def test_code_practice_submit_returns_solution_and_explanation(client: FlaskClient):
     response = client.post("/api/llm/answer", json={
         "subject": "Python",
         "question": "def greet(name)\n    return name",
     })
     assert response.status_code == 200
     question = response.get_json()["practice_set"]["questions"][0]
-    assert question["correct_code"]
-    assert question["explanation"]
-
-
-def test_code_practice_submit_returns_solution(client: FlaskClient):
-    response = client.post("/api/practice/submit", json={
-        "learner_id": "solution_student",
-        "session_id": "solution_session",
-        "practice_id": "code_SyntaxError_1",
-        "subject": "Python",
-        "misconception": "SyntaxError",
+    assert "correct_code" not in question and "explanation" not in question  # revealed after answering
+    data = client.post("/api/practice/submit", json={
+        "practice_id": question["id"], "subject": "Python",
         "answer": "def greet(name):\n    return f'Hello {name}'",
-        "reference_code": "def greet(name)\n    return f'Hello {name}'",
-    })
-    assert response.status_code == 200
-    data = response.get_json()
+    }).get_json()
     assert data["correct_code"]
     assert data["explanation"]
+

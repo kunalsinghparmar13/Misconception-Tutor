@@ -149,22 +149,22 @@ document.body.append(d);const go=()=>d.remove();d.addEventListener('click',go);d
 <div class="progress-stat-grid">
 <div class="stat-card">
 <div class="eyebrow">Weekly sessions</div>
-<div class="stat-num" id="stat-weekly-goal">4 / 6</div>
-<div class="stat-note" id="stat-weekly-note">67% to weekly goal</div>
+<div class="stat-num" id="stat-weekly-goal">–</div>
+<div class="stat-note" id="stat-weekly-note">Loading…</div>
 </div>
 <div class="stat-card">
 <div class="eyebrow">Current streak</div>
-<div class="stat-num" id="stat-streak">3 Days</div>
+<div class="stat-num" id="stat-streak">–</div>
 <div class="stat-note">Steady momentum</div>
 </div>
 <div class="stat-card">
 <div class="eyebrow">Overall accuracy</div>
-<div class="stat-num" id="stat-accuracy">82%</div>
+<div class="stat-num" id="stat-accuracy">–</div>
 <div class="stat-note">Across all practice sets</div>
 </div>
 <div class="stat-card">
 <div class="eyebrow">Slips diagnosed</div>
-<div class="stat-num" id="stat-slips">6</div>
+<div class="stat-num" id="stat-slips">–</div>
 <div class="stat-note">Caught &amp; understood</div>
 </div>
 </div>
@@ -215,10 +215,10 @@ document.body.append(d);const go=()=>d.remove();d.addEventListener('click',go);d
 <span>🎉</span> <span>Completed for today! +30 XP &amp; Streak Extended!</span>
 </div>
 </section>
-<section class="focus-card"><div class="eyebrow">Today’s nudge</div><h2>Show your first attempt.</h2><p>A single line of working can help Sikora pinpoint the slip.</p><button class="focus-action" onclick="document.getElementById('composer-input').focus()">Start with a question <svg fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"></path></svg></button></section>
-<section class="right-section"><div class="right-title"><h2>Recent questions</h2><button id="see-all-sessions-btn" type="button">See all</button></div><div class="session" onclick="loadSessionByQuery('Quadratic equations')"><span class="session-icon"><svg fill="none" stroke="currentColor" stroke-width="1.7" viewbox="0 0 24 24"><path d="M5 5h14M8 3 6 21M16 3l-2 18M4 12h16"></path></svg></span><span><strong>Quadratic equations</strong><small>Yesterday · 12 min</small></span></div><div class="session" onclick="loadSessionByQuery('Python recursion')"><span class="session-icon"><svg fill="none" stroke="currentColor" stroke-width="1.7" viewbox="0 0 24 24"><path d="M12 3c-4.8 0-4.5 2.3-4.5 2.3V9h5v1H5.8S3 9.7 3 14s2.5 4 2.5 4h2.3v-3s-.1-2.5 2.5-2.5h4.2s2.4 0 2.4-2.4V5.5S17.3 3 12 3Z"></path></svg></span><span><strong>Python recursion</strong><small>Tue · 8 min</small></span></div></section>
-<section class="streak"><div class="streak-head"><strong>Your learning rhythm</strong><span>✳</span></div><div class="week"><div><i class="done">✓</i><label>M</label></div><div><i class="done">✓</i><label>T</label></div><div><i>·</i><label>W</label></div><div><i class="done">✓</i><label>T</label></div><div><i>•</i><label>F</label></div><div><i>·</i><label>S</label></div><div><i>·</i><label>S</label></div></div><div class="streak-foot">3 study days this week. Nice steady progress.</div></section>
-<div class="plan-card"><div class="plan-top"><span>WEEKLY GOAL</span><span id="rail-goal-ratio">4 / 6</span></div><div class="meter"><i id="rail-goal-meter"></i></div><div class="plan-note" id="rail-goal-note">Two more sessions to hit your goal.</div></div><div class="side-section"><div class="nav-label">Recent sessions</div><div class="recent"><button onclick="loadSessionByQuery('Quadratic equations')" type="button">Quadratic equations</button><button onclick="loadSessionByQuery('Python recursion')" type="button">Python recursion</button><button onclick="loadSessionByQuery('Integration by parts')" type="button">Integration by parts</button></div></div></aside>
+<section class="focus-card" id="nudge-card"><div class="eyebrow">Today’s nudge</div><h2 id="nudge-title">Show your first attempt.</h2><p id="nudge-text">A single line of working can help Sikora pinpoint the slip.</p><button class="focus-action" id="nudge-action" onclick="document.getElementById('composer-input').focus()">Start with a question <svg fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"></path></svg></button></section>
+<section class="right-section"><div class="right-title"><h2>Recent questions</h2><button id="see-all-sessions-btn" type="button">See all</button></div><div id="recent-questions-list"><p class="t-muted">No questions yet. Ask one below.</p></div></section>
+<section class="streak"><div class="streak-head"><strong>Your learning rhythm</strong><span>✳</span></div><div class="week" id="rhythm-week"></div><div class="streak-foot" id="rhythm-foot">No study days yet this week.</div></section>
+<div class="plan-card"><div class="plan-top"><span>WEEKLY GOAL</span><span id="rail-goal-ratio">– / 6</span></div><div class="meter"><i id="rail-goal-meter"></i></div><div class="plan-note" id="rail-goal-note">Loading…</div></div><div class="side-section"><div class="nav-label">Recent sessions</div><div class="recent"><small class="t-muted">Your questions will appear here.</small></div></div></aside>
 </div>
 </div>
 </div>

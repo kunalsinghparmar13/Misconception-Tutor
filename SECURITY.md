@@ -19,6 +19,30 @@ This project integrates the enterprise-grade **ECC Agentic Security Suite** to e
 
 ---
 
+### 1a. Access control and grading (December 2026 hardening)
+
+| Rule | Where it is enforced | Test |
+|---|---|---|
+| Every `/api/` route needs a signed-in Supabase user, except the public list in `PUBLIC_API_PATHS`; admin routes need `ADMIN_TOKEN` | `backend/auth.py`, `require_sign_in` in `backend/api.py` | `tests/test_security_access.py::test_every_learner_api_route_needs_sign_in` |
+| The learner a request acts for is the verified user; a `learner_id` sent by the browser is ignored | `_current_learner_id` in `backend/api.py` | `test_learner_id_sent_by_the_browser_is_ignored` |
+| Sessions, notifications, practice problems and practice rounds are read, answered or deleted only by their owner | `backend/backend_code.py`, `backend/answer_keys.py`, `_owns_practice_set` | `test_one_learner_cannot_*`, `test_practice_problems_belong_to_*` |
+| `APP_ENV=production` with `AUTH_REQUIRED=0` refuses to start | `auth.check_deployment_config` | `test_production_refuses_to_start_with_sign_in_off` |
+| Answers are graded only against keys stored on the server; the browser never receives an answer before submitting | `backend/answer_keys.py`, `backend/practice_lab.py`, `_public_practice_set` | `test_daily_challenge_ignores_*`, `test_tutor_practice_answers_never_reach_the_browser` |
+| XP is paid at most once per event (idempotency keys) | `gamification.award_xp(idempotency_key=...)` | `test_xp_awards_are_idempotent_under_retries` |
+| Learners can only **read** scores in Supabase; the server writes them with the secret key after grading | `supabase/migrations/20261210120000_server_authoritative_scores.sql`, `backend/supabase_db.py` | `tests/test_rls_migrations.py` (real PostgreSQL) |
+| Learner requests never use `SUPABASE_SECRET_KEY` | `backend/supabase_db.py` (`_user_headers` vs `_service_headers`) | `test_learner_requests_never_use_the_server_secret_key` |
+
+### 1b. The code sandbox
+
+Learner code runs in `backend/sandbox.py` with four layers: a static check that rejects underscore names,
+introspection builtins and frame/code attributes; a separate `python -I` process with an empty environment and
+CPU, memory, file and process limits; a PEP 578 audit hook inside that process that refuses file opens, new
+imports, sockets, subprocesses and ctypes; and a non-dumpable parent so `/proc/<pid>/environ` can't be read.
+`tests/test_security_access.py` runs escape attempts against each layer, including with the static check
+switched off. For a public deployment, also run the app container without outbound network access.
+
+---
+
 ### 2. Security Middleware & Defense-in-Depth
 
 All HTTP endpoints are protected by standard defensive headers registered on Flask startup:

@@ -294,6 +294,7 @@
 }
 .lib-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* long one-line questions must not widen the column past the view */
   gap: 12px;
 }
 .lib-card {
@@ -305,6 +306,7 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
+  min-width: 0;
   transition: transform .18s, box-shadow .18s;
 }
 .lib-card:hover {

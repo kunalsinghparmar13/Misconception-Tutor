@@ -1,0 +1,168 @@
+"""End-to-end tests in a real browser (Playwright + Chromium) against the real Flask app.
+
+The app runs in-process on a free port with sign-in off (each browser context is a new anonymous learner)
+and a scripted stand-in for the tutor model, so no GPU or network is needed. Requests to other hosts
+(fonts, the Supabase CDN) are blocked.
+
+Skipped when Playwright or its Chromium build is not installed:
+    pip install playwright && python -m playwright install chromium
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+
+import pytest
+
+playwright_api = pytest.importorskip("playwright.sync_api")
+
+from werkzeug.serving import make_server  # noqa: E402
+
+from backend import answer_keys, backend_code  # noqa: E402
+from backend.api import app  # noqa: E402
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture(scope="module")
+def server():
+    os.environ["AUTH_REQUIRED"] = "0"
+    srv = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright_api.sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except Exception as exc:  # noqa: BLE001 - browser binary missing
+            pytest.skip(f"Chromium not available: {exc}")
+        yield b
+        b.close()
+
+
+@pytest.fixture()
+def page(browser, server):
+    # bypass_csp only lets Playwright evaluate its own wait conditions; the app's CSP is tested elsewhere.
+    context = browser.new_context(viewport={"width": 1366, "height": 900}, bypass_csp=True)
+    pg = context.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.route(lambda url: not url.startswith(server), lambda route: route.abort())
+    pg.goto(server + "/", wait_until="domcontentloaded")
+    pg.wait_for_selector("#composer-input")
+    pg.errors = errors
+    yield pg
+    context.close()
+
+
+def _open_view(page, name):
+    page.click(f'[data-view="{name}"]')
+    page.wait_for_timeout(300)
+
+
+def _answer_for(problem_id):
+    conn = backend_code.get_connection()
+    row = conn.execute("SELECT learner_id FROM answer_keys WHERE id = ?", (problem_id,)).fetchone()
+    key = answer_keys.fetch(conn, problem_id, row["learner_id"])
+    conn.close()
+    return key["correct"]
+
+
+def test_new_learner_sees_no_invented_progress(page):
+    _open_view(page, "progress")
+    page.wait_for_function("document.querySelector('#stat-accuracy').textContent.trim() !== ''")
+    page.wait_for_timeout(500)
+    assert page.inner_text("#stat-accuracy").strip() in {"–", "-"}
+    assert page.inner_text("#stat-slips").strip() == "0"
+    assert page.inner_text("#stat-weekly-goal").strip() == "0 / 6"
+    assert "No concept mastery recorded yet" in page.inner_text("#progress-graph")
+    body = page.inner_text("body")
+    assert page.locator("#rhythm-week i.done").count() == 0
+    for invented in ("84%", "Quadratic equations", "Yesterday · 12 min", "Python recursion", "3 study days"):
+        assert invented not in body, invented
+    assert not page.errors
+
+
+def test_practice_lab_generates_and_grades(page):
+    _open_view(page, "practice")
+    page.wait_for_selector(".practice-pill")
+    page.get_by_role("button", name="Adding fractions").click()
+    page.wait_for_function("window.document.querySelector('#practice-prompt').textContent.includes('Work out')")
+    prompt = page.inner_text("#practice-prompt")
+    assert "/" in prompt
+
+    page.fill("#practice-solution-input", "999/1000")
+    page.click("#practice-submit-btn")
+    page.wait_for_selector("#practice-feedback-wrap:not([hidden])")
+    assert "Not yet" in page.inner_text("#practice-feedback-wrap")
+
+    # The page only ever has the problem id; the test reads the answer from the server's own store.
+    last = backend_code.get_connection().execute(
+        "SELECT id FROM answer_keys WHERE kind = 'practice' ORDER BY created_at DESC LIMIT 1").fetchone()["id"]
+    page.fill("#practice-solution-input", _answer_for(last))
+    page.click("#practice-submit-btn")
+    page.wait_for_function("document.querySelector('#practice-feedback-wrap').textContent.includes('Correct')")
+    _open_view(page, "progress")
+    page.wait_for_function("document.querySelector('#stat-accuracy').textContent.includes('%')")
+    assert page.inner_text("#stat-accuracy").strip() == "50%"
+    assert not page.errors
+
+
+def test_python_practice_runs_hidden_tests(page):
+    _open_view(page, "practice")
+    page.wait_for_selector(".practice-pill")
+    page.get_by_role("button", name="Mutable default arguments").click()
+    page.wait_for_function("document.querySelector('#practice-solution-input').value.includes('def ')")
+    page.click("#practice-submit-btn")  # the unchanged starter code is the bug
+    page.wait_for_selector("#practice-feedback-wrap:not([hidden])")
+    assert "Not yet" in page.inner_text("#practice-feedback-wrap")
+
+
+def test_question_is_saved_once_and_filed_under_the_right_subject(page):
+    from tests.test_tutor_api import PRACTICE_MATH, SOLVE_MATH, make_pipeline
+    from tutor_agents import set_pipeline
+
+    set_pipeline(make_pipeline(SOLVE_MATH, PRACTICE_MATH))
+    try:
+        page.fill("#composer-input", "Why is 1/4 + 1/6 = 1/5 wrong?")
+        page.click('button[aria-label="Send"]')
+        page.wait_for_function("document.querySelector('#compose-hint').textContent.startsWith('Done')", timeout=20000)
+    finally:
+        set_pipeline(None)
+    practice_cards = page.locator(".t-practice")
+    assert practice_cards.count() >= 1
+    _open_view(page, "library")
+    page.wait_for_selector(".lib-card")
+    cards = page.locator(".lib-card")
+    assert cards.count() == 1, "the question was saved more than once"
+    assert "MATHEMATICS" in cards.first.inner_text().upper()
+    assert "Why is 1/4 + 1/6" in page.inner_text("#recent-questions-list")
+    assert not page.errors
+
+
+def test_daily_challenge_is_graded_on_the_server(page):
+    page.wait_for_function("!document.querySelector('#daily-challenge-prompt').textContent.includes('Loading')")
+    page.fill("#daily-challenge-input", "999/1000")
+    page.click("#daily-challenge-submit-btn")
+    page.wait_for_function("document.body.innerText.includes('the answer was')", timeout=8000)
+
+
+def test_library_fits_on_a_phone(browser, server):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, bypass_csp=True)
+    pg = context.new_page()
+    pg.route(lambda url: not url.startswith(server), lambda route: route.abort())
+    pg.goto(server + "/", wait_until="domcontentloaded")
+    pg.evaluate("""async () => { await fetch('/api/learner/sessions', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({question: 'A very long question '.repeat(20), subject: 'Mathematics'})}); }""")
+    pg.click('[data-view="library"]')
+    pg.wait_for_selector(".lib-card")
+    overflow = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    assert overflow <= 1
+    context.close()

@@ -7,6 +7,7 @@ and all Flask API endpoints.
 ================================================================================
 """
 
+import re
 from fractions import Fraction
 import pytest
 from backend import backend_code
@@ -242,16 +243,11 @@ def test_api_problem_routes(client):
 
 def test_api_diagnose_endpoint(client):
     # Test incorrect answer that triggers M1
-    r_diag = client.post("/api/diagnose", json={
-        "learner_id": "test_api_learner",
-        "session_id": "sess_01",
-        "answer": "1/5",
-        "correct_answer": "5/12",
-        "target_misc": "M1_add_across",
-        "problem_text": "1/4 + 1/6 = ?",
-        "operation": "fraction_add",
-        "a": 1, "b": 4, "c": 1, "d": 6,
-    })
+    issued = client.get("/api/problems/next?operation=fraction_add&target_misc=M1_add_across").json["problem"]
+    assert set(issued) == {"id", "text", "operation", "difficulty"}  # no answer is sent
+    a, b, c, d = (int(n) for n in re.findall(r"\d+", issued["text"]))
+    r_diag = client.post("/api/diagnose", json={"problem_id": issued["id"], "answer": f"{a + c}/{b + d}",
+                                                 "correct_answer": f"{a + c}/{b + d}"})  # a forged key is ignored
     assert r_diag.status_code == 200
     data = r_diag.json
     assert data["correct"] is False
@@ -267,7 +263,7 @@ def test_api_learner_profile_and_teacher_analytics(client):
     assert "masteries" in r_profile.json
     assert "M1_add_across" in r_profile.json["masteries"]
 
-    r_analytics = client.get("/api/teacher/analytics")
+    r_analytics = client.get("/api/teacher/analytics")  # admin-only: open in development, token in production
     assert r_analytics.status_code == 200
     assert "heatmap" in r_analytics.json
 

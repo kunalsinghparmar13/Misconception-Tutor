@@ -32,6 +32,14 @@ jobs:
         run: |
           ruff check backend tests
 
-      - name: Run tests
+      - name: Run tests (unit, API, security, database policies)
+        # ubuntu-latest ships PostgreSQL's server binaries, so tests/test_rls_migrations.py runs here
+        # against a throwaway database with every migration applied.
         run: |
-          pytest -q
+          pytest -q --ignore=tests/e2e
+
+      - name: Browser end-to-end tests
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          pytest -q tests/e2e

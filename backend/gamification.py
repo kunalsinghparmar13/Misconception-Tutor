@@ -136,6 +136,16 @@ def init_gamification_tables(conn: sqlite3.Connection) -> None:
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_xp_log_learner ON xp_log(learner_id, ts DESC);")
 
+    # One row per (learner, event) that has paid out XP, so retries and replays can't pay twice.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS xp_awards_seen (
+            learner_id TEXT NOT NULL,
+            idem_key TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            PRIMARY KEY (learner_id, idem_key)
+        );
+    """)
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS streak_data (
             learner_id TEXT PRIMARY KEY,
@@ -198,14 +208,30 @@ def award_xp(
     action: str,
     is_correct: Optional[bool] = None,
     detail: Optional[str] = None,
+    idempotency_key: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Awards XP for a learning action. Returns XP breakdown and level info."""
+    """Awards XP for a learning action. Returns XP breakdown and level info.
+
+    With ``idempotency_key``, the award is paid at most once per learner and key: a repeated call returns
+    ``xp_earned: 0`` and ``duplicate: True``.
+    """
     now = datetime.now(timezone.utc).isoformat()
     base_xp = XP_AWARDS.get(action, 5)
     bonus_xp = 0
 
-    # Update combo counter
     cur = conn.cursor()
+    if idempotency_key:
+        cur.execute(
+            "INSERT OR IGNORE INTO xp_awards_seen (learner_id, idem_key, ts) VALUES (?, ?, ?)",
+            (learner_id, idempotency_key[:200], now),
+        )
+        if cur.rowcount == 0:
+            profile = get_xp_profile(conn, learner_id)
+            return {"xp_earned": 0, "base_xp": 0, "bonus_xp": 0, "combo_count": profile["combo_count"],
+                    "combo_bonus": False, "leveled_up": False, "duplicate": True,
+                    **{k: v for k, v in profile.items() if k not in {"combo_count", "total_actions", "recent_xp"}}}
+
+    # Update combo counter
     cur.execute("SELECT total_xp, combo_count FROM learner_xp WHERE learner_id = ?", (learner_id,))
     row = cur.fetchone()
 
@@ -261,6 +287,7 @@ def award_xp(
         "combo_count": combo,
         "combo_bonus": bonus_xp > 0 and action.startswith("practice_"),
         "leveled_up": leveled_up,
+        "duplicate": False,
         **level_info,
     }
 
@@ -332,7 +359,8 @@ def record_active_day(conn: sqlite3.Connection, learner_id: str) -> Dict[str, An
 
     # Already counted today
     if last_active == today:
-        return _streak_response(streak, longest, freezes, total_days, today, leveled_up_streak=False)
+        return _streak_response(streak, longest, freezes, total_days, today, leveled_up_streak=False,
+                                active_dates=_active_dates_this_week(conn, learner_id))
 
     # Streak logic
     if last_active == yesterday:
@@ -370,7 +398,8 @@ def record_active_day(conn: sqlite3.Connection, learner_id: str) -> Dict[str, An
         streak, longest, today, freezes, freezes_used, total_days, now,
     ))
 
-    return _streak_response(streak, longest, freezes, total_days, today, leveled_up_streak=(streak in (7, 30, 100, 365)))
+    return _streak_response(streak, longest, freezes, total_days, today, leveled_up_streak=(streak in (7, 30, 100, 365)),
+                            active_dates=_active_dates_this_week(conn, learner_id))
 
 
 def get_streak(conn: sqlite3.Connection, learner_id: str) -> Dict[str, Any]:
@@ -391,14 +420,22 @@ def get_streak(conn: sqlite3.Connection, learner_id: str) -> Dict[str, Any]:
         if gap > 1 and not (gap == 2 and freezes > 0):
             streak = 0  # broken
 
-    return _streak_response(streak, longest, freezes, total_days, last_active, leveled_up_streak=False)
+    return _streak_response(streak, longest, freezes, total_days, last_active, leveled_up_streak=False,
+                            active_dates=_active_dates_this_week(conn, learner_id))
+
+
+def _active_dates_this_week(conn: sqlite3.Connection, learner_id: str) -> set:
+    start = date.today() - timedelta(days=date.today().weekday())
+    rows = conn.execute("SELECT active_date FROM streak_calendar WHERE learner_id = ? AND active_date >= ?",
+                        (learner_id, start.isoformat())).fetchall()
+    return {r[0] for r in rows}
 
 
 def _streak_response(
     streak: int, longest: int, freezes: int, total_days: int,
-    last_active: Optional[str], leveled_up_streak: bool,
+    last_active: Optional[str], leveled_up_streak: bool, active_dates: Optional[set] = None,
 ) -> Dict[str, Any]:
-    """Builds streak response with 7-day calendar."""
+    """Builds streak response with this week's calendar, marking only days the learner actually studied."""
     today = date.today()
     week_days = []
     day_names = ["M", "T", "W", "T", "F", "S", "S"]
@@ -409,7 +446,7 @@ def _streak_response(
         week_days.append({
             "day": day_names[i],
             "date": d.isoformat(),
-            "active": last_active is not None and d <= today and d.isoformat() <= (last_active or ""),
+            "active": d.isoformat() in (active_dates or set()),
             "today": d == today,
         })
 
@@ -459,10 +496,10 @@ def get_or_create_daily_challenge(
         return {
             "date": today,
             "completed": bool(existing["completed"]),
-            "correct": existing["correct"],
+            "correct": None if existing["correct"] is None else bool(existing["correct"]),
             "xp_earned": existing["xp_earned"],
             "target_misc": existing["target_misc"],
-            "problem": problem,
+            "problem": public_problem(problem),
         }
 
     # Create new daily challenge targeting weakest misconception
@@ -505,8 +542,27 @@ def get_or_create_daily_challenge(
         "correct": None,
         "xp_earned": 0,
         "target_misc": target,
-        "problem": problem,
+        "problem": public_problem(problem),
     }
+
+
+def public_problem(problem: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What the browser may see of a stored problem: never the answer or the buggy answers."""
+    if not problem:
+        return None
+    return {k: problem[k] for k in ("text", "operation", "difficulty") if k in problem}
+
+
+def todays_challenge_key(conn: sqlite3.Connection, learner_id: str) -> Optional[Dict[str, Any]]:
+    """The full stored problem (with its answer) for today's challenge, or None."""
+    row = conn.execute(
+        "SELECT problem_json, target_misc, completed FROM daily_challenges WHERE learner_id = ? AND challenge_date = ?",
+        (learner_id, date.today().isoformat()),
+    ).fetchone()
+    if not row or not row["problem_json"]:
+        return None
+    return {"problem": json.loads(row["problem_json"]), "target_misc": row["target_misc"],
+            "completed": bool(row["completed"])}
 
 
 def complete_daily_challenge(
@@ -534,13 +590,23 @@ def complete_daily_challenge(
     if row["completed"]:
         return {"completed": True, "already_completed": True, "xp_earned": 0}
 
-    xp_result = award_xp(conn, learner_id, "daily_challenge_complete", is_correct=correct, detail=f"Daily Challenge {today}")
-
-    cur.execute("""
-        UPDATE daily_challenges
-        SET completed = 1, correct = ?, xp_earned = ?
-        WHERE learner_id = ? AND challenge_date = ?
-    """, (int(correct), xp_result["xp_earned"], learner_id, today))
+    # Claim the challenge first: the conditional update lets only one of two simultaneous submissions through.
+    claimed = cur.execute(
+        "UPDATE daily_challenges SET completed = 1, correct = ? WHERE learner_id = ? AND challenge_date = ? AND completed = 0",
+        (int(correct), learner_id, today),
+    ).rowcount
+    if not claimed:
+        return {"completed": True, "already_completed": True, "xp_earned": 0}
+    if correct:
+        xp_result = award_xp(conn, learner_id, "daily_challenge_complete", is_correct=True,
+                             detail=f"Daily Challenge {today}", idempotency_key=f"daily:{today}")
+    else:
+        xp_result = {**level_for_xp(get_xp_profile(conn, learner_id)["total_xp"]), "xp_earned": 0, "base_xp": 0,
+                     "bonus_xp": 0, "combo_bonus": False, "leveled_up": False}
+    cur.execute(
+        "UPDATE daily_challenges SET xp_earned = ? WHERE learner_id = ? AND challenge_date = ?",
+        (xp_result["xp_earned"], learner_id, today),
+    )
 
     return {
         "completed": True,
@@ -575,13 +641,21 @@ def save_explain_back(
     feedback: str,
     session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Records an explain-it-back attempt and awards XP based on star rating."""
+    """Records an explain-it-back attempt and awards XP based on star rating.
+
+    XP is paid once per question (or once per misconception per day when there is no session id), so
+    resubmitting the same explanation doesn't farm XP. Zero stars earns nothing.
+    """
     now = datetime.now(timezone.utc).isoformat()
     stars = max(0, min(3, stars))
 
-    # Award XP by star level
-    action = f"explain_back_{stars}star"
-    xp_result = award_xp(conn, learner_id, action, detail=f"Explain: {misconception[:60]}")
+    scope = f"session:{session_id}" if session_id else f"misc:{misconception[:80]}:{date.today().isoformat()}"
+    if stars == 0:
+        xp_result = {**level_for_xp(get_xp_profile(conn, learner_id)["total_xp"]), "xp_earned": 0, "base_xp": 0,
+                     "bonus_xp": 0, "combo_bonus": False, "leveled_up": False, "duplicate": False}
+    else:
+        xp_result = award_xp(conn, learner_id, f"explain_back_{stars}star", detail=f"Explain: {misconception[:60]}",
+                             idempotency_key=f"explain:{scope}")
 
     conn.execute("""
         INSERT INTO explain_back (learner_id, session_id, misconception, learner_explanation, stars, feedback, xp_earned, ts)

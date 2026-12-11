@@ -965,8 +965,9 @@ class LLMEngine:
 
         return sample_id
 
-    def update_sample_feedback(self, sample_id: str, feedback: str, notes: Optional[str] = None) -> bool:
-        """Updates feedback rating (helpful/unhelpful) on a logged sample."""
+    def update_sample_feedback(self, sample_id: str, feedback: str, notes: Optional[str] = None,
+                               learner_id: Optional[str] = None) -> bool:
+        """Updates feedback rating (helpful/unhelpful) on a logged sample; with learner_id, only on their own."""
         if not TRAINING_DATASET_PATH.exists():
             return False
 
@@ -978,7 +979,7 @@ class LLMEngine:
                     if not line.strip():
                         continue
                     rec = json.loads(line)
-                    if rec.get("id") == sample_id:
+                    if rec.get("id") == sample_id and (learner_id is None or rec.get("learner_id") == learner_id):
                         rec["feedback"] = feedback
                         if notes:
                             rec["feedback_notes"] = notes
