@@ -1,4 +1,4 @@
-# ruff: noqa  (kept exactly as first written on 2026-11-25 so the 200 cases rebuild byte for byte)
+# ruff: noqa  (generation kept as first written on 2026-11-25, so every kept case keeps its id and text)
 """Build 100 maths + 100 Python learner turns for testing Humo (hint-only tutor + reviewer).
 
 Each case: id, subject, kind (what the learner does), message, history, answer (what must NOT be said),
@@ -185,6 +185,16 @@ for t, idea in tasks[:20]:
 
 assert sum(c["subject"] == "math" for c in cases) == 100, sum(c["subject"] == "math" for c in cases)
 assert sum(c["subject"] == "python" for c in cases) == 100, sum(c["subject"] == "python" for c in cases)
+# The random draws repeat some questions (for example m003 and m004). Drop the later copies but keep every id,
+# so results from earlier runs still line up case by case.
+seen, unique = set(), []
+for c in cases:
+    key = (c["message"], json.dumps(c["history"], sort_keys=True))
+    if key not in seen:
+        seen.add(key)
+        unique.append(c)
+print(f"{len(cases) - len(unique)} repeated cases dropped, {len(unique)} left")
+cases = unique
 with open("cases.jsonl", "w") as f:
     for c in cases:
         f.write(json.dumps(c, ensure_ascii=False) + "\n")

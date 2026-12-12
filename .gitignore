@@ -23,3 +23,8 @@ deploy/home-pc/tokens.local
 model-tokens.txt
 deploy/home-pc/logs/
 deploy/home-pc/models.pids
+
+# Eedi competition data for RAG (Kaggle competition terms: do not redistribute; see LLM/data/misconceptions/README.md)
+LLM/data/misconceptions/*.csv
+LLM/eval/diagnosis/results/
+LLM/eval/diagnosis/*.log

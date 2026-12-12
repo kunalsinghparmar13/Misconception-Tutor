@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from . import grounding as gr
 from . import verdicts
-from . import parsing, prompts
+from . import parsing, prompts, retrieval
 from .model_client import ChatResult, ModelClient
 
 EXPLAIN_HEADINGS = {
@@ -140,6 +140,10 @@ class ExplainerAgent(Agent):
         user = f"Learner's message:\n{question}\n"
         if grounding.facts_block():
             user += f"\n{grounding.facts_block()}\n"
+        if not confirming:  # RAG: named misconceptions from real student errors (there is nothing to diagnose
+            known = retrieval.context_block(question)  # when the learner is right)
+            if known:
+                user += f"\n{known}\n"
         if feedback:
             user += "\nA reviewer found problems with your previous attempt. Fix them:\n" + "\n".join(f"- {f}" for f in feedback) + "\n"
         res = self._ask(system, user)

@@ -10,7 +10,7 @@ pinned: false
 
 # Misconception Tutor — AI That Teaches
 
-**A Socratic tutor that finds the real cognitive reason you're stuck, and continuously trains itself on real student interactions.**
+**A Socratic tutor that finds the real cognitive reason you're stuck. Reviewed student interactions are saved as training data for the next fine-tune, which is run by hand on Kaggle and must pass a benchmark gate before it is used.**
 
 *Built for Theme 5: AI That Teaches, Problem 8 at the IIT Bombay Techfest (Perceptron Hackathon).*
 
@@ -47,9 +47,9 @@ This application seamlessly integrates all three core pillars into a single, coh
    - `app.js`: connects the composer to the four-agent tutor (`/api/tutor/stream`) and renders each agent's result (explanation, correct answer, practice rounds, review) as it arrives; the header pill shows whether the model is online.
    - `tutor.css`: styles for the tutor's result cards, built on the page's own colour tokens.
 
-3. **The LLM & Continuous Self-Improvement Pipeline (`LLM/`)**:
+3. **The LLM and training-data pipeline (`LLM/`)**:
    - Loaded and managed by `backend/llm_engine.py` and `backend/trainer.py`.
-   - Incorporates the fine-tuned Gemma LoRA adapter checkpoints (`checkpoint-500`, `checkpoint-923`).
+   - Serves fine-tuned LoRA adapters: Gemma 4 E4B (`LLM/`, and the retrained `LLM/gemma-v2/`) and Qwen3.5-4B for Humo (`LLM/humex/`, `LLM/humex-v6/`). See [LLM/MODELS.md](LLM/MODELS.md).
    - Automatically logs every student attempt, diagnostic explanation, and feedback rating into `LLM/data/continuous_training_dataset.jsonl` formatted for instruction fine-tuning.
    - Collects reviewer-approved interactions as a dataset for a future fine-tune. `backend/trainer.py` is a simulation only; it does not train the model.
 
@@ -88,7 +88,7 @@ Without it, the app still runs (sign-in, library, practice, progress) and the he
 
 ### The four-agent tutor
 
-Every answer comes from **your fine-tuned model** (`LLM/tutor-project.ipynb`; no new fine-tune is made), split into four agents in
+Every answer comes from **the fine-tuned Gemma adapter** (first trained in `LLM/tutor-project.ipynb`, retrained with `LLM/train/retrain_gemma.py`; see [LLM/MODELS.md](LLM/MODELS.md)), split into four agents in
 [`LLM/tutor_agents/`](LLM/tutor_agents):
 
 1. **Explainer** - why the answer is wrong and why the mistake happens.
@@ -181,10 +181,10 @@ Real-GPU inference with the adapter and the Modal deployment are **not** covered
           │                               │
           ▼                               ▼
    ┌─────────────────────────┐    ┌──────────────────────────────┐
-   │   Math & BKT Engine     │    │   LLM & Continuous Trainer   │
+   │   Math & BKT Engine     │    │   LLM & Training Data        │
    │ - Rational Parser       │    │ - Socratic Gemma LoRA Engine │
    │ - Brown & Burton Rules  │    │ - Continuous Dataset Logger  │
-   │ - 3 Strict Checks       │    │ - LoRA Fine-Tuning Runner    │
+   │ - 3 Strict Checks       │    │ - Kaggle LoRA retrain (gated)│
    │ - SQLite WAL & BKT      │    │ - Checkpoint Persistence     │
    └─────────────────────────┘    └──────────────────────────────┘
 ```
@@ -211,15 +211,15 @@ Whenever a problem is generated, it enforces:
 
 ---
 
-## 🧠 Continuous LLM Training & Self-Improvement Loop
+## 🧠 Training Data Loop
 
 When users interact with the Misconception Tutor:
 1. **Capture**: Every problem attempted, misconception diagnosed, or freeform question asked is converted into a structured instruction-tuning pair.
 2. **Quality Tagging**: Samples are annotated with verified math labels, misconception IDs, and user feedback ratings (`👍 Helpful` / `👎 Needs work`).
-3. **Continuous Fine-Tuning**:
-   - Access the **LLM Training Hub** in the UI or call `POST /api/llm/train`.
-   - The engine iterates through the training batches, updates gradient steps, tracks loss reduction, and persists an updated checkpoint (`checkpoint-live`).
-   - The UI displays live telemetry, loss progression curves, and checkpoint versions.
+3. **Retraining (by hand, not automatic)**:
+   - The **LLM Training Hub** in the UI (`POST /api/llm/train`) is a **simulation**: `backend/trainer.py` shows what a training step looks like but does not change the model.
+   - Real retraining runs on Kaggle (`LLM/train/retrain_gemma.py`) with a held-out split, early stopping and general-data replay.
+   - A new adapter replaces the live one only if it passes the 400-question benchmark gate. Results: [LLM/MODELS.md](LLM/MODELS.md).
 4. **Export**: Hackathon judges can export the entire collected dataset with one click in `.jsonl` or `.csv` format.
 
 ---
@@ -247,7 +247,7 @@ Misconception-Tutor/
 │   ├── python_debugger.py   # Python AST compiler, error locator & Socratic fixer
 │   ├── general_solver.py    # Arbitrary linear/quadratic equations & word problem solver
 │   ├── llm_engine.py        # Socratic dual-mode engine & continuous dataset logger
-│   ├── trainer.py           # Continuous fine-tuning orchestrator & loss tracker
+│   ├── trainer.py           # Training-step simulation for the UI (does not train the model)
 │   ├── tools.py             # Agentic math and code execution tools
 │   ├── security/            # ECC OWASP Prompt Injection Guard & Input Sanitizers
 │   │   ├── guard.py         # 8 OWASP injection signatures & jailbreak detector
@@ -289,4 +289,4 @@ Misconception-Tutor/
 1. **Live Cognitive Replay**: Type `1/5` for $1/4 + 1/6$ and watch the tutor explain your exact thought process before you even ask!
 2. **Targeted Follow-Up Generation**: Shows how the system traps the specific bug with zero collision.
 3. **Adaptive BKT Progression**: Watch mastery probabilities update in real time as answers are submitted.
-4. **Self-Improving LLM**: Click "Run Fine-Tuning Step" to demonstrate how real student data continuously improves the AI tutor model during the hackathon!
+4. **Training data from real use**: reviewer-approved interactions are logged as training rows. The "Run Fine-Tuning Step" button is a simulation (`backend/trainer.py`); real retraining runs on Kaggle and is gated by the 400-question benchmark.

@@ -10,11 +10,11 @@ replies), ignores format instructions, and calls correct work wrong. This recipe
   * every example must end with Gemma 4's end-of-turn token <turn|>, so the model learns to stop
   * 25% general data (GENERAL_SHARE): UltraChat conversations and GSM8K in the solver's "Final answer:" format,
     so the tutor style does not erase general skills and format following
-  * the exact-label skill data from build_skill_data.py (correct-is-correct, code tracing)
+  * the exact-label skill data from build_skill_data.py (correct-is-correct, code tracing, first wrong step)
 
 Kaggle inputs (attach as datasets; NEVER attach misconception-tutor-secrets):
   1. a dataset with llm_train.jsonl              (the original tutor training data)
-  2. a dataset with the skill data folder        (correct_is_correct.jsonl, code_tracing.jsonl)
+  2. a dataset with the skill data folder        (correct_is_correct.jsonl, code_tracing.jsonl, step_check.jsonl)
   3. optional: verified_gemma.jsonl              (build_verified_data.py: Gemma's own answers that passed exact checks)
   4. optional: user_training.jsonl               (scripts/export_user_training_data.py)
 Then:
@@ -108,7 +108,8 @@ def build(rng: random.Random):
     rng.shuffle(tutor)
     if MAX_TUTOR_ROWS:
         tutor = tutor[:MAX_TUTOR_ROWS]
-    skills = [r for p in find_all("correct_is_correct.jsonl") + find_all("code_tracing.jsonl") for r in load_jsonl(p) if valid(r)]
+    skills = [r for p in find_all("correct_is_correct.jsonl") + find_all("code_tracing.jsonl")
+              + find_all("step_check.jsonl") for r in load_jsonl(p) if valid(r)]
     rng.shuffle(skills)
     skills = skills[:int(len(tutor) * SKILL_RATIO)]  # so the exact-label drills never outweigh the tutor style
     # The model's own answers that passed an exact check (build_verified_data.py): right answers in its own words.
