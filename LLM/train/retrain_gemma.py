@@ -169,6 +169,8 @@ def main() -> None:
     eval_ds = Dataset.from_list(eval_rows).map(fmt, remove_columns=list(eval_rows[0].keys()))
     print(f"Examples that needed {END_OF_TURN} added: {missing_eot}", flush=True)
 
+    # 3% of the optimizer steps as warmup, as a whole number: newer TRL/transformers dropped warmup_ratio.
+    warmup = max(1, round(0.03 * EPOCHS * len(train_ds) / (2 * 4)))
     args = SFTConfig(
         output_dir=str(WORK / "retrain_outputs"),
         dataset_text_field="text",
@@ -178,7 +180,7 @@ def main() -> None:
         num_train_epochs=EPOCHS,
         max_steps=30 if SMOKE_TEST else -1,
         learning_rate=LEARNING_RATE,
-        warmup_ratio=0.03,
+        warmup_steps=warmup,
         lr_scheduler_type="cosine",
         weight_decay=0.01,
         logging_steps=10,
