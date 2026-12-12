@@ -25,6 +25,8 @@ const PLACE = `
     p*=1.+.007*sin(uTime*1.15);                                                    // breathing
     p+=n*(.011*sin(h.y*9.-uTime*1.7+h.z*4.))*step(kind,.5);                         // waves across the face
     float brain=step(4.5,kind);
+    float chest=step(2.5,kind)*step(kind,3.5)*smoothstep(-1.0,-1.9,h.y);              // the upper chest breathes, the shoulders rise a little
+    p+=n*.03*chest*sin(uTime*1.3); p.y+=.02*chest*sin(uTime*1.3-.6);
     p+=vec3(sin(uTime*.9+seed*60.),cos(uTime*.7+seed*90.),sin(uTime*.8+seed*40.))*mix(.004+step(3.5,kind)*.05+step(2.5,kind)*.012,.0014,brain);
     vec3 bc=vec3(.025,.47,-.15); float beat=pow(.5+.5*sin(uTime*2.1),10.);
     p=mix(p,bc+(p-bc)*(1.+.02*beat+.008*sin(uTime*.9)),brain);
@@ -32,7 +34,7 @@ const PLACE = `
     return p;
   }
   vec3 onScreen(vec3 p){                    // pixels from the middle of the canvas, y up; z is depth
-    vec3 q=uTurn*p; float k=6./(6.-q.z);
+    vec3 pv=vec3(0.,-1.1,0.); vec3 q=uTurn*(p-pv)+pv; float k=6./(6.-q.z);
     return vec3(uCentre+q.xy*uScale*k, q.z);
   }`;
 
@@ -40,7 +42,7 @@ async function start() {
   const THREE = await loadThree();
   const d = decode(), phone = innerWidth < 700;
   const canvas = document.createElement('canvas'); canvas.id = 'mind-canvas'; canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', 'A human head made of thousands of drifting points of light');
+  canvas.setAttribute('aria-label', 'A human bust, head to collarbones, made of thousands of drifting points of light');
 
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false, premultipliedAlpha: true, powerPreference: 'high-performance' }); }
@@ -49,7 +51,7 @@ async function start() {
   box.insertBefore(canvas, box.firstChild);
 
   // adaptive density: the data is shuffled, so drawing the first N points is the same head, thinner
-  let drawn = Math.min(head, phone ? 30000 : (navigator.hardwareConcurrency || 4) <= 4 ? 44000 : head);
+  let drawn = Math.min(head, phone ? 42000 : (navigator.hardwareConcurrency || 4) <= 4 ? 60000 : head);
   const side = Math.ceil(Math.sqrt(count)), rows = Math.ceil(count / side);
 
   const seeds = new Float32Array(count), ref = new Float32Array(count * 2);
@@ -79,7 +81,7 @@ async function start() {
           vec4 st=texture2D(uState,uv), h=texture2D(uHome,uv), n=texture2D(uNormal,uv);
           vec2 off=st.rg, vel=st.ba; float seed=h.a;
           vec2 pos=onScreen(rest(h.rgb,n.rgb,seed,n.a)).xy+off;
-          float R=uScale*.46;
+          float R=uScale*.62;
           vec2 away=pos-uPointer; float dist=length(away)+.001; vec2 dir=away/dist;
           float near=exp(-dist*dist/(R*R*.42))*uOn;
           float br=step(4.5,n.a), soft=1.-br*.7; vec2 force=-off*(26.+seed*26.)*(1.+br*1.4)-vel*(5.2+seed*2.);
@@ -155,6 +157,9 @@ async function start() {
         float alpha=facing*shimmer*mix(.55,1.,far)*.93*(kind<.5?.55+ink*.45:kind<1.5?.3:kind<2.5?.95:kind<3.5?.55:.42);
         alpha=max(alpha,(1.-facing)*.05);
         if(brain>.5){ float ba=.38+.42*fold; ba=arc>.5?.45+.55*imp+nearP*.3:ba; ba=spark>.5?burst*(1.-life)*.95:ba; alpha=ba*(.85+.15*far)*(.88+.12*shimmer); if(arc<.5&&spark<.5) alpha*=mix(.18,1.,smoothstep(-.35,.25,bn.z)); alpha*=1.+beat*.1; }
+        { float isB=step(2.5,kind)*step(kind,3.5)*step(position.y,-1.0);                  // chest and shoulders thin out toward their edges
+          float lowF=1.-smoothstep(-2.0,-3.0,position.y), sideF=1.-.55*smoothstep(1.05,1.6,abs(position.x));
+          alpha*=mix(1.,lowF*sideF,isB); alpha*=1.+isB*.35; }
         alpha=alpha*(1.-uDissolve)*in_;
         // a few points are larger, soft glows
         float glow=step(.985,seed)*step(.5,warm+step(2.5,kind)*(1.-brain)+brain*(1.-arc)*(1.-spark));
@@ -178,7 +183,7 @@ async function start() {
   const scene = new THREE.Scene(), points = new THREE.Points(geo, material); points.frustumCulled = false; scene.add(points);
   const geo2 = new THREE.BufferGeometry(); for (const k in geo.attributes) geo2.setAttribute(k, geo.attributes[k]);
   const brainPts = new THREE.Points(geo2, material); brainPts.frustumCulled = false; brainPts.renderOrder = 1; scene.add(brainPts);   // drawn after the skin, so it shows through it
-  const brainShare = phone ? .6 : 1, setRange = () => { geo.setDrawRange(0, Math.min(drawn, head)); geo2.setDrawRange(head, Math.round((count - head) * brainShare * Math.min(1, drawn / 44000 + .3))); };
+  const brainShare = phone ? .6 : 1, setRange = () => { geo.setDrawRange(0, Math.min(drawn, head)); geo2.setDrawRange(head, Math.round((count - head) * brainShare * Math.min(1, drawn / 60000 + .3))); };
   setRange();
 
   // ---------- placing it in the free space ----------
@@ -197,17 +202,17 @@ async function start() {
     if (wide) { left = t.right - b.left + 24; right = w - 40; if (flat) { top = 10; bottom = h - 10; } }
     else { bottom = Math.max(top + 150, t.top - b.top - 8); right = w - 20; }
     const rw = right - left, rh = bottom - top;
-    const unit = Math.min(rh / 1.78, rw / 1.82);              // the head is about 2.2 units tall and wide
+    const unit = Math.min(rh / 3.55, rw / 3.15);              // head and shoulders: about 3.5 units tall, 3 wide
     shared.uScale.value = base.s = unit; shared.uView.value.set(w, h);
-    base.x = (left + right) / 2 - w / 2; base.y = h / 2 - (top + bottom) / 2 - unit * .1;
-    shared.uCentre.value.set((left + right) / 2 - w / 2, h / 2 - (top + bottom) / 2 - unit * .1);
+    base.x = (left + right) / 2 - w / 2; base.y = h / 2 - (top + bottom) / 2 + unit * .75;
+    shared.uCentre.value.set((left + right) / 2 - w / 2, base.y);
     material.uniforms.uPixel.value = ratio;
     canvas.dataset.box = [left, top, right, bottom].map(Math.round).join(',');
     if (targets) for (const rt of targets) { renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.setRenderTarget(null); }
     kick();
   };
 
-  const yaw = -.8, pitch = .03, look = { x: 0, y: 0 }, spin = { x: 0, y: 0, vx: 0, vy: 0, down: false, px: 0, py: 0, idle: 0 };
+  const yaw = -.6, pitch = .03, look = { x: 0, y: 0 }, spin = { x: 0, y: 0, vx: 0, vy: 0, down: false, px: 0, py: 0, idle: 0 };
   const turn = new THREE.Matrix4(), euler = new THREE.Euler();
   const amp = calm ? .55 : 1, base = { x: 0, y: 0, s: 200 }, unitPx = () => base.s;
   let frames2 = 0, raf = 0, last = 0, visible = true, goal = 0, slow = 0, frames = 0, clock = 0;
@@ -243,7 +248,7 @@ async function start() {
     renderer.render(scene, camera); frames2++;
     // slow device: thin the cloud once, then lower the resolution
     if (frames < 120 && material.uniforms.uIntro.value >= 1) { frames++; slow += dt;
-      if (frames === 120 && slow / 120 > .026) { drawn = Math.max(28000, Math.round(drawn * .75)); setRange(); ratio = 1; place(); } }
+      if (frames === 120 && slow / 120 > .026) { drawn = Math.max(36000, Math.round(drawn * .75)); setRange(); ratio = 1; place(); } }
     if (visible && !document.hidden) raf = requestAnimationFrame(frame);
   };
   const kick = () => { if (!raf && visible) { last = 0; raf = requestAnimationFrame(frame); } };
@@ -288,9 +293,9 @@ function flatPicture(canvas, d) {
     c.style.display = flat && !wide ? 'none' : '';
     if (flat) { c.style.top = Math.max(0, t.top - b.top - 60) + 'px'; c.style.height = Math.max(560, t.height + 80) + 'px'; c.style.bottom = 'auto'; }
     const w = c.width = box.clientWidth, h = c.height = flat ? Math.max(560, Math.round(t.height + 80)) : box.clientHeight, g = c.getContext('2d'); if (!g) return;
-    const left = wide ? t.right - b.left + 24 : 0, bottom = wide ? h : t.top - b.top, unit = Math.min(bottom / 2.4, (w - left) / 2.3);
-    const cx = (left + w) / 2, cy = bottom / 2, a = -.8, cos = Math.cos(a), sin = Math.sin(a);
-    for (let i = 0; i < Math.min(count, 12000); i++) {
+    const left = wide ? t.right - b.left + 24 : 0, bottom = wide ? h : t.top - b.top, unit = Math.min(bottom / 3.9, (w - left) / 3.2);
+    const cx = (left + w) / 2, cy = bottom / 2 - unit * .8, a = -.8, cos = Math.cos(a), sin = Math.sin(a);
+    for (let i = 0; i < Math.min(count, 20000); i++) {
       const x = d.home[i * 3], y = d.home[i * 3 + 1], z = d.home[i * 3 + 2];
       if (d.kind[i] === 0 && -d.normal[i * 3] * sin + d.normal[i * 3 + 2] * cos < 0) continue;
       g.globalAlpha = .25 + d.tone[i] * .6; g.fillStyle = i % 14 === 0 || d.kind[i] === 2 ? '#ff7424' : '#24403a';
