@@ -1,0 +1,32 @@
+/* Learning universe: controls, labels that sit on the planets, and the detail card. */
+.sky.uni{padding:22px 22px 18px}
+.sky.uni .sky-head{display:grid;gap:12px}
+.uni-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.uni-seg{display:inline-flex;padding:3px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12)}
+.uni-seg button{border:0;background:none;color:#cfe0d6;font:600 13px var(--body);padding:7px 14px;min-height:34px;border-radius:999px;transition:background .2s,color .2s}
+.uni-seg button[aria-pressed=true]{background:#eef5f0;color:#10241e}
+.uni-search{margin-left:auto;min-width:min(240px,100%)}
+.uni-search input{width:100%;min-height:38px;border-radius:999px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.07);color:#eef5f0;padding:0 16px;font:500 14px var(--body)}
+.uni-search input::placeholder{color:#a9bdb2}
+.sky.uni .sky-stage{height:clamp(440px,64vh,620px)!important;margin-top:8px;cursor:grab;overflow:hidden;border-radius:18px}
+.sky.uni #sky-canvas{position:absolute!important;inset:0;height:100%!important;width:100%}
+.sky.uni .sky-labels{position:absolute;inset:0;display:block;margin:0;pointer-events:none}
+.sky.uni .sky-labels button{position:absolute;left:0;top:0;pointer-events:auto;min-height:0;max-width:170px;font-size:12px!important;padding:5px 10px;border-radius:12px;background:rgba(9,24,19,.72);backdrop-filter:blur(4px);will-change:transform}
+.sky.uni .sky-labels button b{display:block;font-weight:600;font-size:12px}
+.sky.uni:not(.live) .sky-labels{position:static;display:grid;grid-template-columns:1fr 1fr;gap:6px;pointer-events:auto}
+.sky.uni:not(.live) .sky-labels button{position:static;transform:none}
+.uni-card{position:absolute;left:14px;bottom:14px;width:min(330px,calc(100% - 28px));padding:16px 18px;border-radius:18px;background:rgba(9,24,19,.88);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.14);color:#eef5f0;z-index:5;animation:uni-in .2s cubic-bezier(.23,1,.32,1)}
+.uni-card[hidden]{display:none}
+@keyframes uni-in{from{opacity:0;transform:translateY(6px)}}
+html.calm .uni-card{animation:none}
+.uni-card h4{font-size:19px;margin:0 0 4px}
+.uni-status{margin:0 0 8px;font-size:13px;color:#cfe0d6}.uni-status::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--c)}
+.uni-card ul{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px;font-size:13px}.uni-card li{display:flex;justify-content:space-between;gap:12px}
+.uni-pre{margin:0 0 10px;font-size:12.5px;color:#a9bdb2}
+.uni-go{width:100%;min-height:40px;border-radius:12px;border:0;background:#ff7424;color:#10241e;font:700 14px var(--body)}
+.uni-go:disabled{background:rgba(255,255,255,.1);color:#a9bdb2}
+.sky-key .k-none::before{background:transparent;border:1.5px solid #7f958b}
+.uni-note{margin-left:auto;max-width:46ch;text-align:right}
+@media (max-width:700px){.uni-search{margin-left:0;flex:1 1 100%}.sky.uni .sky-stage{height:460px!important}.uni-note{margin-left:0;text-align:left;flex-basis:100%}.uni-card{left:8px;right:8px;bottom:8px;width:auto}}
+html[data-theme=dark] .uni-card .uni-go,html .uni-card .uni-go{background:#ff7424;color:#10241e;border:0}
+html[data-theme=dark] .uni-card .uni-go:disabled,html .uni-card .uni-go:disabled{background:rgba(255,255,255,.1);color:#a9bdb2}

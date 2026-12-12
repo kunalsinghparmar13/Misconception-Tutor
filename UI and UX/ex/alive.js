@@ -103,16 +103,21 @@
   if (tools) {
     const open = make('button', 'icon-btn', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>');
     open.type = 'button'; open.id = 'settings-btn'; open.title = 'Settings'; open.setAttribute('aria-label', 'Settings'); tools.prepend(open);
+    const th = make('button', 'icon-btn theme-btn', '<svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17m10-10 1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>');
+    th.type = 'button'; th.id = 'theme-btn'; tools.prepend(th);
+    const labelTheme = () => { const d = window.sikoraPrefs.theme() === 'dark'; th.title = d ? 'Switch to light' : 'Switch to dark'; th.setAttribute('aria-label', th.title); th.setAttribute('aria-pressed', String(d)); };
+    labelTheme(); th.addEventListener('click', () => window.sikoraPrefs.toggleTheme()); addEventListener('sikora:theme', labelTheme);
     const row = (key, title, note, value, on) => `<label class="setting"><span><b>${title}</b><small>${note}</small></span><input type="checkbox" role="switch" data-key="${key}" data-on="${on[0]}" data-off="${on[1]}" ${value === on[0] ? 'checked' : ''}></label>`;
     const dialog = make('dialog', 'settings', '<h2>Settings</h2>' +
       row('motion', 'Full motion', 'Story, 3D movement and transitions', get('motion', 'full'), ['full', 'calm']) +
       row('cursor', 'Cursor ring', 'On devices with a mouse', get('cursor', 'on'), ['on', 'off']) +
+      row('sound', 'Sound effects', 'Quiet tones for the palette and theme. Off until you turn it on', get('sound', 'off'), ['on', 'off']) +
       row('fps', 'Frame rate', 'Show how smoothly this device draws', get('fps', 'off'), ['on', 'off']) +
       '<p class="setting-note">Saved in this browser. Your system’s reduced-motion setting always applies.</p><form method="dialog"><button class="welcome-action">Done</button></form>');
     dialog.id = 'settings'; document.body.append(dialog);
     let reload = false;
     open.addEventListener('click', () => dialog.showModal());
-    dialog.addEventListener('change', e => { const i = e.target; set(i.dataset.key, i.checked ? i.dataset.on : i.dataset.off); if (i.dataset.key === 'fps') meter(); else reload = true; });
+    dialog.addEventListener('change', e => { const i = e.target; set(i.dataset.key, i.checked ? i.dataset.on : i.dataset.off); if (i.dataset.key === 'fps') meter(); else if (i.dataset.key === 'sound') window.sikoraSound?.play(i.checked ? 'on' : 'off'); else reload = true; });
     dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
     dialog.addEventListener('close', () => { if (reload) location.reload(); });
   }

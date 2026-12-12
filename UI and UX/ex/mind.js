@@ -19,7 +19,7 @@ function decode() {
 
 // shared by the simulation and the drawing, so both agree on where a particle sits on screen
 const PLACE = `
-  uniform float uTime, uDissolve, uScale; uniform mat3 uTurn; uniform vec2 uCentre, uView;
+  uniform float uTime, uDissolve, uScale, uDark; uniform mat3 uTurn; uniform vec2 uCentre, uView;
   vec3 rest(vec3 h, vec3 n, float seed, float kind){
     vec3 p=h;
     p*=1.+.007*sin(uTime*1.15);                                                    // breathing
@@ -57,7 +57,7 @@ async function start() {
   const seeds = new Float32Array(count), ref = new Float32Array(count * 2);
   let s = 7; for (let i = 0; i < count; i++) { s = (s * 16807) % 2147483647; seeds[i] = s / 2147483647; ref[i * 2] = (i % side + .5) / side; ref[i * 2 + 1] = (Math.floor(i / side) + .5) / rows; }
 
-  const shared = { uTime: { value: 0 }, uDissolve: { value: 0 }, uScale: { value: 200 }, uTurn: { value: new THREE.Matrix3() },
+  const shared = { uDark: { value: window.sikoraPrefs?.theme?.() === 'dark' ? 1 : 0 }, uTime: { value: 0 }, uDissolve: { value: 0 }, uScale: { value: 200 }, uTurn: { value: new THREE.Matrix3() },
     uCentre: { value: new THREE.Vector2() }, uView: { value: new THREE.Vector2(1, 1) } };
 
   // ---------- simulation: rg = offset in pixels, ba = velocity ----------
@@ -128,7 +128,7 @@ async function start() {
         float light=clamp(dot(n,normalize(vec3(-.3,.45,.84))),0.,1.);
         float rim=pow(1.-clamp(abs(n.z),0.,1.),2.2);
         float ink=clamp(aTone+(kind<.5?(1.-light)*.44+rim*.5-.08:0.),0.,1.);
-        vec3 silver=vec3(.60,.65,.63), steel=vec3(.25,.34,.32), graphite=vec3(.045,.11,.09);
+        vec3 silver=mix(vec3(.60,.65,.63),vec3(.96,.98,.96),uDark), steel=mix(vec3(.25,.34,.32),vec3(.58,.68,.63),uDark), graphite=mix(vec3(.045,.11,.09),vec3(.20,.31,.26),uDark);
         vec3 col=ink<.5? mix(silver,steel,ink*2.) : mix(steel,graphite,(ink-.5)*2.);
         float warm=step(.93,fract(seed*17.31));
         col=mix(col,vec3(1.,.455,.14),warm*.92);
@@ -138,6 +138,7 @@ async function start() {
         float pulse=exp(-pow((length(position-vec3(0.,.35,0.))-ph*3.2)*11.,2.))*(1.-ph)*step(.05,ph);
         col=mix(col,vec3(1.,.55,.18),clamp(pulse*.45,0.,1.));
         float shimmer=.82+.18*sin(uTime*(1.2+seed*2.)+seed*80.);
+        float dk=uDark;
         // ---- the brain: amber in the folds, orange and gold on the crests, light that runs through it ----
         float fold=smoothstep(.3,.7,aTone), topGlow=smoothstep(.35,.8,position.y);
         float sweep=pow(.5+.5*sin(position.z*8.5-uTime*2.0+position.y*3.),7.);
@@ -160,6 +161,7 @@ async function start() {
         { float isB=step(2.5,kind)*step(kind,3.5)*step(position.y,-1.0);                  // chest and shoulders thin out toward their edges
           float lowF=1.-smoothstep(-2.0,-3.0,position.y), sideF=1.-.55*smoothstep(1.05,1.6,abs(position.x));
           alpha*=mix(1.,lowF*sideF,isB); alpha*=1.+isB*.35; }
+        alpha*=1.+dk*.28*(1.-brain);                                                      // light points need a little more weight on dark
         alpha=alpha*(1.-uDissolve)*in_;
         // a few points are larger, soft glows
         float glow=step(.985,seed)*step(.5,warm+step(2.5,kind)*(1.-brain)+brain*(1.-arc)*(1.-spark));
@@ -282,6 +284,7 @@ async function start() {
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) kick(); }).observe(box);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
   document.fonts?.ready.then(place);
+  addEventListener('sikora:theme', e => { shared.uDark.value = e.detail === 'dark' ? 1 : 0; kick(); });
   place(); story.dataset.mind = 'on';
   window.__mind = { frames: () => frames2, renderer, simulating: !!sim, drawn: () => drawn, dissolve: () => shared.uDissolve.value };
 }

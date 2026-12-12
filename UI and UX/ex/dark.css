@@ -1,0 +1,28 @@
+/* Dark theme: deep forest green, near-black surfaces, warm orange kept as the one accent.
+   Contrast figures (computed): ink #eef3ee on #0f1a16 = 16.0; muted #a3b3ab on #0f1a16 = 8.1; on raised #16241f = 7.2;
+   orange text #ff9a5c on #0f1a16 = 8.6; control border #6f8279 on #16241f = 3.9. */
+html[data-theme=dark]{
+  color-scheme:dark;
+  --paper:#0f1a16;--white:#16241f;--ink:#eef3ee;--muted:#a3b3ab;--line:#2b3b35;
+  --deep:#e3efe7;--green:#3d6b55;--mist:#1d3029;--orange:#ff7424;--orange-ink:#ff9a5c;--apricot:#3a2418;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 18px 40px -22px rgba(0,0,0,.7);
+}
+html[data-theme=dark] body{
+  background:radial-gradient(1000px 600px at 88% -12%,rgba(255,116,36,.10),transparent 65%),radial-gradient(900px 600px at -8% 38%,rgba(61,107,85,.28),transparent 65%),var(--paper);
+}
+html.theme-fade,html.theme-fade *,html.theme-fade *::before,html.theme-fade *::after{transition:background-color .35s ease,color .35s ease,border-color .35s ease,fill .35s ease,stroke .35s ease!important}
+html.calm.theme-fade,html.calm.theme-fade *{transition:none!important}
+.theme-btn svg{display:block}.theme-btn .moon{display:none}
+html[data-theme=dark] .theme-btn .sun{display:none}html[data-theme=dark] .theme-btn .moon{display:block}
+
+/* primary controls: light button, dark label (the light theme has the reverse) */
+html[data-theme=dark] :is(.welcome-action,.t-btn:not(.is-ghost),.daily-btn,.explain-submit-btn,.focus-action,.ask-fab,.right-panel .daily-btn,.right-panel .focus-action,#story-ask){background:var(--ink);color:#0f1a16!important}
+html[data-theme=dark] :is(.t-btn.is-ghost,.arcade-key,.path-fix){background:var(--white);color:var(--ink);border-color:#3a4d45}
+html[data-theme=dark] :is(.t-btn,.welcome-action,.ask-fab):hover{box-shadow:0 12px 26px -14px rgba(255,255,255,.25)}
+html[data-theme=dark] .hero h1 em,html[data-theme=dark] .chapter:not(.on-dusk) h1 em,html[data-theme=dark] h1 em{color:#ff8a3d}
+html[data-theme=dark] .lib-btn.danger{color:#ff9a8a}
+html[data-theme=dark] .gutter{color:#8fa399}
+html[data-theme=dark] .xp-badge{color:#0f1a16!important}
+html[data-theme=dark] .story-view{background:var(--paper)}
+/* the selected practice topic slides in a light bar (--ink), so its label must be dark */
+html[data-theme=dark] .practice-pill.active,html[data-theme=dark] .practice-pill.active:hover{color:#0f1a16!important;background:none!important}
