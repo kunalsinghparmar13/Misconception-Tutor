@@ -101,9 +101,9 @@ function Wait-Ready($Port, $Title) {
 }
 
 # Load one model at a time so they do not fight over GPU memory while loading.
-# The retrained gemma-v2 is loaded next to the live adapter ("adapter": "v2" per request) so it can be benchmarked
-# without changing what the app uses. Make it the main adapter only after it passes the benchmark gate.
-Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "v2=LLM\gemma-v2" "gemma.log"
+# gemma-v2 passed the benchmark gate (41.1% -> 51.1% on 400 questions, 0% looping replies), so it is the main adapter.
+# The old v1 adapter stays loaded as "v1" ("adapter": "v1" per request) for comparison and a quick rollback.
+Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "v1=LLM" "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
 # (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
