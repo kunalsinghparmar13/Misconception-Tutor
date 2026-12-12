@@ -202,10 +202,12 @@ async function start() {
     if (wide) { left = t.right - b.left + 24; right = w - 40; if (flat) { top = 10; bottom = h - 10; } }
     else { bottom = Math.max(top + 150, t.top - b.top - 8); right = w - 20; }
     const rw = right - left, rh = bottom - top;
-    const unit = Math.min(rh / 3.55, rw / 3.15);              // head and shoulders: about 3.5 units tall, 3 wide
+    // wide screens: the figure fills the free right side and bleeds off the right and bottom edges; narrow ones keep the whole bust in view
+    const unit = wide ? Math.min(rh / 3.2, rw / 3.3) : Math.min(rh / 3.55, rw / 3.15);
+    const cx = (left + right) / 2 - w / 2 + (wide ? unit * .1 : 0);
+    const cy = wide ? h / 2 - top - .98 * unit : h / 2 - (top + bottom) / 2 + unit * .75;
     shared.uScale.value = base.s = unit; shared.uView.value.set(w, h);
-    base.x = (left + right) / 2 - w / 2; base.y = h / 2 - (top + bottom) / 2 + unit * .75;
-    shared.uCentre.value.set((left + right) / 2 - w / 2, base.y);
+    base.x = cx; base.y = cy; shared.uCentre.value.set(cx, cy);
     material.uniforms.uPixel.value = ratio;
     canvas.dataset.box = [left, top, right, bottom].map(Math.round).join(',');
     if (targets) for (const rt of targets) { renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.setRenderTarget(null); }
