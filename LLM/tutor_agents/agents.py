@@ -115,8 +115,9 @@ class Agent:
         thinking = env_flag("LLM_SOLVE_THINKING") if self.solves else None
         if thinking is not None:
             extra["thinking"] = thinking
-        if client is not None and os.getenv("TUTOR_CODE_ADAPTER"):  # e.g. "solver" = Humex v4, once the PC loads it
-            extra["adapter"] = os.environ["TUTOR_CODE_ADAPTER"]
+        code_adapter = os.getenv("TUTOR_CODE_ADAPTER", "solver").strip()  # Humex v4 writes the code, always thinking
+        if client is not None and code_adapter.lower() not in {"", "main", "default"}:
+            extra["adapter"] = code_adapter
         return (client or self.client).chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             max_tokens=self.max_tokens,

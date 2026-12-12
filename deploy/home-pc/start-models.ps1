@@ -51,7 +51,7 @@ foreach ($port in 8001, 8002) {
 }
 
 # ---------------------------------------------------------------- start one model in its own window, with a restart loop
-function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "", $Log = "model.log") {
+function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "", $Log = "model.log", $Thinking = "") {
     $cmd = @"
 `$Host.UI.RawUI.WindowTitle = '$Title (port $Port)'
 Set-Location '$Root'
@@ -61,6 +61,7 @@ Set-Location '$Root'
 `$env:MODEL_SERVER_TOKEN = '$Token'
 `$env:LLM_LOAD_4BIT = '1'
 `$env:LLM_EXTRA_ADAPTERS = '$Extra'
+`$env:LLM_THINKING_ADAPTERS = '$Thinking'
 `$env:MODEL_MAX_QUEUE = '3'
 `$env:PYTHONUNBUFFERED = '1'
 `$log = '$LogDir\$Log'
@@ -107,7 +108,9 @@ Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
 # (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
-Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex" "humex.log"
+# v4 ("solver") always thinks before it answers (LLM_THINKING_ADAPTERS): +8 points on the 400-question benchmark.
+# Humo's spoken coach (v6, the main adapter) does not, so spoken replies stay fast.
+Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex" "humex.log" "solver"
 Wait-Ready 8002 "Humex"
 
 # Let the Mac reach both ports over Tailscale / the LAN (needs an Administrator window; skipped otherwise).
