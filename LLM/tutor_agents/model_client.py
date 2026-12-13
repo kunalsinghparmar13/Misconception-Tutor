@@ -35,7 +35,7 @@ _URL_ENV_NAMES = (
 )
 _RETRY_STATUS = {502, 503, 504}
 
-# States reported by an on-demand model server (deploy/aws/lambda_function.py) while it is not up.
+# States an on-demand model server can report while it is not up (it is asleep or still starting).
 SLEEP_MESSAGES = {
     "sleeping": "The model is asleep to save cost. It wakes up when you ask a question (about 2-3 minutes).",
     "starting": "The model is waking up. This takes about 2-3 minutes.",

@@ -124,7 +124,7 @@ The model keeps improving on real questions, without forgetting its original tra
 3. **Continue training on Kaggle** - attach your current adapter, `user_training.jsonl` and (optional) the original
    `llm_train.jsonl`, then run `LLM/train/continue_training.py`. It starts from your adapter, mixes in 3 original examples
    per learner example so old skills stay, trains at `2e-5`, and reports held-out loss before/after.
-4. **Serve** the new adapter: `LLM_ADAPTER_PATH=<new folder> python LLM/serve/kaggle_serve_fast.py`.
+4. **Serve** the new adapter: copy it to the PC's `LLM\\` folder, add it in `deploy/home-pc/start-models.ps1`, and restart the models.
 
 Endpoints: `POST /api/tutor` (JSON), `POST /api/tutor/stream` (NDJSON, one event per agent), `POST /api/practice/submit`,
 `GET /api/health`. If the model is unreachable the app returns 503, never canned text.
