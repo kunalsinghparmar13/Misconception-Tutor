@@ -28,3 +28,8 @@ deploy/home-pc/models.pids
 LLM/data/misconceptions/*.csv
 LLM/eval/diagnosis/results/
 LLM/eval/diagnosis/*.log
+
+# JudgeBench copies and judge replies (test data, kept local)
+LLM/eval/judgebench/data/
+LLM/eval/judgebench/results/
+LLM/eval/judgebench/*.log
