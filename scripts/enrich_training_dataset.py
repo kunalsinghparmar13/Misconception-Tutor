@@ -9,12 +9,13 @@ continuous fine-tuning dataset, then triggers the continuous fine-tuning run.
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATASET_PATH = ROOT / "LLM" / "data" / "continuous_training_dataset.jsonl"
+DATASET_PATH = Path(os.getenv("TUTOR_TRAINING_DIR") or (ROOT / "data")) / "continuous_training_dataset.jsonl"  # the app's runtime copy
 
 ENRICHMENT_SAMPLES = [
     # 1. Missing Colon Syntax Error

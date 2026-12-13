@@ -43,3 +43,6 @@ LLM/data/train_data_v4.zip
 LLM/tokenizer.json
 LLM/gemma-v3/tokenizer.json
 LLM/humex-v6/tokenizer.json
+
+# Runtime data written by the app (training dataset collected from use, local DB)
+data/*.jsonl
