@@ -1,0 +1,6 @@
+# Offline data and training tools only (LLM/train/, notebooks). The app and its Docker image do not need these.
+# pip install -r requirements.txt -r requirements-train.txt
+pandas
+scikit-learn
+streamlit
+matplotlib
