@@ -25,7 +25,7 @@
     if (/[ऀ-ॿ]/.test(text)) return 'hi';
     return (text.match(ROMAN_HINDI) || []).length >= 3 ? 'hinglish' : 'en';
   }
-  const pref = () => $('lang')?.value || 'auto';
+  const pref = () => $('lang')?.value || store.get(KEY.lang, 'auto');   // the Humex page has the menu; other pages use the saved choice
   const lang = {
     pref,
     // What the tutor is asked to answer in. The chat API takes "en" or "hi"; Hinglish is sent as "en" and the
@@ -247,10 +247,10 @@
     if (synth?.paused) synth.resume();
     audio = 'idle'; render();
   }
-  function speak(text) {
+  function speak(text, opts = {}) {   // opts.force: the learner asked for this reply by pressing Listen, even if Humex voice is off
     stop(); failed = false; note('');
     text = String(text || '').trim();
-    if (!voiceOn || !text) { render(); return; }
+    if ((!voiceOn && !opts.force) || !text) { render(); return; }
     const t = newTurn(text);
     if (!t.parts.length) { render(); return; }
     current = t; audio = 'speaking'; render();
