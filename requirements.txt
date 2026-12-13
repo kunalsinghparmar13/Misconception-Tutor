@@ -9,3 +9,4 @@ matplotlib
 langgraph==1.2.17
 langchain-core>=1.7,<1.8
 sympy>=1.13
+elevenlabs>=2.0,<3   # Humex studio voice (backend/humex/tts.py); imported only when a key is set

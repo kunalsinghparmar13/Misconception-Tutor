@@ -30,6 +30,7 @@ PROTECTED_PREFIXES = (
     "/api/llm/answer",
     "/api/humex/chat",  # /api/humex/health stays public so the page can show the model status
     "/api/humex/feedback",
+    "/api/humex/tts",  # spends ElevenLabs credits; /api/humex/voice-health stays public
     "/api/llm/feedback",
     "/api/practice/",
     "/api/python/debug",

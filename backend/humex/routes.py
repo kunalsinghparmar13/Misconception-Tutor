@@ -2,6 +2,7 @@
 
     POST /api/humex/chat     the app sends what the learner said or typed; returns Humo's reviewed hint
     GET  /api/humex/health   is Humo's model connected? (used by the page to show its status)
+    POST /api/humex/tts      Humo's reply as ElevenLabs speech (see tts.py); GET /api/humex/voice-health
 """
 
 from __future__ import annotations
@@ -129,3 +130,6 @@ def health():
         "runtime": status.get("runtime"),
         "dedicated_model": settings.dedicated_model,
     })
+
+
+from backend.humex import tts  # noqa: E402,F401  (registers /tts and /voice-health on humex_bp)

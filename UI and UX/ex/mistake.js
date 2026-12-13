@@ -102,7 +102,7 @@
     let was = '', timer;
     const read = () => {
       const t = st.textContent, n = $('#notice')?.textContent || '';
-      let s = /thinking/i.test(t) ? 'thinking' : /listening/i.test(t) ? 'listening' : /speaking/i.test(t) ? 'explaining' : 'idle';
+      let s = /thinking/i.test(t) ? 'thinking' : /listening/i.test(t) ? 'listening' : /speaking|paused/i.test(t) ? 'explaining' : 'idle';
       if (s === 'idle' && was === 'explaining') { s = 'completed'; clearTimeout(timer); timer = setTimeout(() => set(read2()), 2600); }
       if (s === 'idle' && /unavailable|offline|could not/i.test(n)) s = 'error';
       was = s === 'completed' ? 'idle' : s; set(s);

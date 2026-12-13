@@ -1,0 +1,32 @@
+/* Humex voice deck: waveform, transport, volume. Sits above the status footer in the dark studio panel. */
+.voice-deck{position:relative;z-index:2;display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin:0 4px 10px;padding:10px 14px;border:1px solid rgba(233,242,236,.16);border-radius:16px;background:rgba(9,26,21,.62);color:#ffe9a8;font-size:13px}
+.voice-deck canvas{width:150px;height:34px;color:#ffe9a8;flex:none}
+.voice-deck .vd-orb{width:12px;height:12px;border-radius:50%;background:#b9e0a0;flex:none;transition:background .2s}
+.voice-deck[data-state=speaking] .vd-orb{background:#ffe9a8;animation:vd-breathe 1.6s ease-in-out infinite}
+.voice-deck[data-state=paused] .vd-orb{background:#9fd0ff}
+.voice-deck[data-state=listening] .vd-orb{background:#ff7424;animation:vd-breathe 1s ease-in-out infinite}
+.voice-deck[data-state=thinking] .vd-orb{background:#9fd0ff;animation:vd-breathe .7s ease-in-out infinite}
+.voice-deck[data-state=error] .vd-orb{background:#ff8a7a}
+@keyframes vd-breathe{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(255,233,168,.35)}50%{transform:scale(1.35);box-shadow:0 0 0 8px rgba(255,233,168,0)}}
+.voice-deck .vd-meta{display:grid;line-height:1.25;min-width:96px;color:#e9f2ec}
+.voice-deck .vd-meta small{opacity:.7;font-size:11px}
+.voice-deck button{margin:0;padding:6px 11px;min-height:34px;border-radius:999px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#e9f2ec;font:inherit;font-weight:600;cursor:pointer}
+.voice-deck button:hover:not(:disabled){background:rgba(255,233,168,.14)}
+.voice-deck button:disabled{opacity:.4;cursor:default}
+.voice-deck button[aria-pressed=true]{background:rgba(255,233,168,.18);border-color:rgba(255,233,168,.6)}
+.voice-deck button:focus-visible,.voice-deck input:focus-visible{outline:2px solid #ffe9a8;outline-offset:2px}
+.voice-deck .vd-vol{display:inline-flex;align-items:center;gap:8px;color:#e9f2ec}
+.voice-deck input[type=range]{width:96px;accent-color:#ffe9a8}
+.studio[data-voice=paused] .indicator{background:#9fd0ff}
+.studio[data-voice=error] .indicator{background:#ff8a7a}
+.voice-deck.calm .vd-orb{animation:none!important}
+@media (prefers-reduced-motion:reduce){.voice-deck .vd-orb{animation:none!important}}
+@media (max-width:640px){
+  .voice-deck{gap:6px 8px;padding:8px 10px;margin:0 2px 8px}
+  .voice-deck canvas{width:100%;height:26px;order:-1}
+  .voice-deck .vd-meta small{display:none}.voice-deck .vd-meta{min-width:0}
+  .voice-deck button{padding:4px 9px;min-height:32px;font-size:12px}
+  .voice-deck .vd-vol{flex:1;min-width:130px;font-size:12px}.voice-deck input[type=range]{flex:1;width:auto}
+}
+.studio .subtitle{bottom:var(--cap-bottom,76px)}
+.voice-deck .vd-note{flex:1 0 100%;font-size:12px;color:#ffd9a0}.voice-deck .vd-note:empty{display:none}

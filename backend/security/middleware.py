@@ -35,6 +35,7 @@ HEAVY_COMPUTE_PATHS = frozenset({
     "/api/tutor",
     "/api/llm/answer",
     "/api/humex/chat",
+    "/api/humex/tts",
     "/api/context/upload",
     "/api/practice/verify",
 })

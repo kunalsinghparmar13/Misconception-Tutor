@@ -23,7 +23,7 @@ has a reviewer check that reply, and sends it back for the 3D avatar to speak.
  Humex page  ◄────────────── {reply, review} ──────────────────────
         │
         ▼
- The 3D avatar speaks the reply (browser speech synthesis + talking animation)
+ The 3D avatar speaks the reply (studio voice from /api/humex/tts when set up, otherwise the browser's own voice)
 ```
 
 ## Files
@@ -31,6 +31,7 @@ has a reviewer check that reply, and sends it back for the 3D avatar to speak.
 | File | What it does |
 |---|---|
 | `routes.py` | The HTTP routes: `POST /api/humex/chat` and `GET /api/humex/health` |
+| `tts.py` | Humo's studio voice: `POST /api/humex/tts` and `GET /api/humex/voice-health` (ElevenLabs, key stays on the server) |
 | `model.py` | The link to the Humex LLM: Humo's own model server, or the app's shared one |
 | `config.py` | Settings read from environment variables |
 | `server.py` | Runs only the Humex backend, if you want to host it separately |
@@ -104,3 +105,55 @@ To host only the Humex API somewhere else: `PYTHONPATH=src:. .venv/bin/python -m
 | `AUTH_REQUIRED` | `1` | `0` lets anyone chat without signing in (local testing only) |
 
 Without any model, the page still works in a small guided demo mode and shows "Humo's model is offline".
+
+## Studio voice (ElevenLabs)
+
+Humo speaks with a designed male voice (warm, medium-deep, Hindi, Indian English and Hinglish in one voice identity).
+The audio is made on **your server**, so the ElevenLabs key never reaches the browser.
+
+```
+ Humex page ── GET  /api/humex/voice-health ──►  {"ready": true|false}   (checks the environment only, no ElevenLabs call)
+ ex/voice.js ── POST /api/humex/tts ──────────►  tts.py ── ElevenLabs text-to-speech stream ──► audio/mpeg
+                {text, language, tier, previous_text?, next_text?}
+```
+
+Turn it on:
+
+```bash
+pip install -r requirements.txt           # includes the elevenlabs SDK
+export ELEVENLABS_API_KEY=<your key>      # server side only; never put it in a page or a .env that is served
+./scripts/run_local.sh
+```
+
+Open `GET /api/humex/voice-health`: `"ready": true` means a key is set and Humo will try the studio voice. If it is
+`false` (no key), the page quietly uses the browser's own voice and says so on the voice deck. Health only looks at the
+environment, so playing one reply is the real test: a refused key, a missing `elevenlabs` package or an ElevenLabs limit
+shows a short notice on the page ("Studio voice is unavailable right now. Using the browser voice.") and the reply is
+spoken by the browser instead. The server log has the reason.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ELEVENLABS_API_KEY` | unset | required; without it `/api/humex/tts` answers 503 and the page uses the browser voice |
+| `ELEVENLABS_VOICE_ID` | the saved "indian male" voice | the ElevenLabs voice to speak with |
+| `ELEVENLABS_MODEL_FAST` | `eleven_flash_v2_5` | short replies (300 characters or fewer): quickest start |
+| `ELEVENLABS_MODEL_QUALITY` | `eleven_multilingual_v2` | longer replies, and anything where steadiness matters more than speed |
+| `ELEVENLABS_STABILITY` / `_SIMILARITY` / `_STYLE` / `_SPEED` | `0.5` / `0.8` / `0.15` / `1.0` | voice settings |
+| `HUMEX_TTS_MAX_CONCURRENT` | `3` | speech requests at once; more get `429 voice_busy` |
+
+Behaviour worth knowing:
+
+- Each request is one chunk of at most 1000 characters. The page sends the first sentence alone (fast start), then groups
+  of about 220 characters, with the neighbouring text so the voice stays steady across chunks. Replaying a reply uses the
+  audio already in the browser, so it makes no new requests (and spends no credits).
+- `/api/humex/tts` needs a signed-in user (unless `AUTH_REQUIRED=0`) and counts toward the heavy-endpoint rate limit
+  (40 a minute per IP, shared with chat). `/api/humex/voice-health` is public and reveals nothing but `ready`.
+- The `language` field is `hi`, `en` or `auto`. `auto` (Hinglish and mixed replies) sends no language code, so
+  ElevenLabs reads the text as written. The page decides the language once per reply, never mid-reply.
+- Credits: ElevenLabs bills roughly one credit per character on both models on the free plan (10,000 a month there).
+  Voice off on the deck makes no requests at all.
+- Errors map to clear statuses: `503 voice_unavailable` (not set up, or upstream trouble), `502 voice_unauthorized`
+  (the key was refused), `429 voice_rate_limited` (ElevenLabs limit) and `429 voice_busy` (too many at once). On any of
+  them the page tells the learner and carries on in the browser voice.
+- The route is covered by `tests/test_humex_tts.py` using a fake ElevenLabs client, which checks our code (validation,
+  models, language codes, error mapping, sign-in, key never leaving the server) but not how the real voice sounds.
+  Listen to a few replies in Hindi, English and Hinglish with your own key before relying on it.

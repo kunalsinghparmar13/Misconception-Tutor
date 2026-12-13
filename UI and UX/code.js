@@ -1,13 +1,9 @@
 const el = id => document.getElementById(id);
 const messages = el('messages');
 const field = el('message');
-const status = el('state');
-const synth = window.speechSynthesis;
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const viewer = document.querySelector('model-viewer');
-let voice = Boolean(synth);
 let listening = null;
-let speaking = null;
 let pending = false;
 let puzzle = false;
 const history = [];   // {role:'user'|'assistant', content} turns sent back so Humo remembers the problem
@@ -15,10 +11,9 @@ const history = [];   // {role:'user'|'assistant', content} turns sent back so H
 viewer.addEventListener('load', () => viewer.parentElement.classList.add('loaded'));
 viewer.addEventListener('error', () => viewer.parentElement.classList.remove('loaded'));
 
+// humexVoice (ex/voice.js) owns the status line, the voice on/off button and everything about speaking.
 function update() {
-  status.textContent = pending ? 'Thinking and checking…' : listening ? 'Listening…' : speaking ? 'Humo is speaking' : 'Ready to chat';
-  el('sound').textContent = voice ? 'Voice on' : 'Voice off';
-  el('sound').setAttribute('aria-pressed', String(voice));
+  humexVoice.busy(pending, Boolean(listening));
   el('mic').textContent = listening ? '■ Finish recording' : '◉ Microphone';
   el('mic').disabled = pending || !Recognition;
   el('send').disabled = pending;
@@ -38,55 +33,12 @@ function talk(on) {
   viewer.play();
 }
 
-// Speech starts the moment Humo's reply arrives:
-// - voices are loaded up front and the engine is woken on the learner's first click, so nothing loads on demand;
-// - cancel() runs only when something is actually playing (Chrome delays or drops speech queued right after it);
-// - the reply is spoken sentence by sentence, so the first sentence starts sooner and long replies never stall;
-// - the talking animation starts together with the speech request instead of waiting for the engine's start event.
-let voices = [];
-function loadVoices() { voices = synth?.getVoices() || []; }
-if (synth) { loadVoices(); synth.addEventListener?.('voiceschanged', loadVoices); }
-function pickVoice(lang) {
-  const base = lang.split('-')[0];
-  return voices.find(v => v.lang === lang) || voices.find(v => v.lang?.startsWith(base)) || null;
-}
-let warmed = false;
-function warmUp() {
-  if (warmed || !synth || !voice) return;
-  warmed = true;
-  const wake = new SpeechSynthesisUtterance(' ');
-  wake.volume = 0;
-  synth.speak(wake);
-}
-function sentences(text) {
-  return (text.match(/[^.!?।]+[.!?।]*/g) || [text]).map(part => part.trim()).filter(Boolean);
-}
-
-function silence() {
-  speaking = null;
-  if (synth && (synth.speaking || synth.pending)) synth.cancel();
-  talk(false);
-}
-function speak(text) {
-  silence();
-  if (!voice || !synth) { update(); return; }
-  const turn = {};
-  speaking = turn;
-  const lang = el('lang').value;
-  const chosen = pickVoice(lang);
-  const done = () => { if (speaking === turn) { speaking = null; talk(false); update(); } };
-  const parts = sentences(text);
-  parts.forEach((part, i) => {
-    const speech = new SpeechSynthesisUtterance(part);
-    speech.lang = lang;
-    if (chosen) speech.voice = chosen;
-    if (i === parts.length - 1) speech.onend = done;
-    speech.onerror = event => { if (event.error !== 'interrupted' && event.error !== 'canceled') done(); };
-    synth.speak(speech);
-  });
-  talk(true);
-  update();
-}
+// Speech: ex/voice.js speaks Humo's reply (studio voice when the server has it, otherwise the browser voice) and
+// reports its state. The talking animation follows that state: it plays only while Humo is actually speaking.
+const silence = () => humexVoice.stop();
+const speak = text => humexVoice.speak(text);
+const warmUp = () => humexVoice.unlock();
+humexVoice.on('state', state => talk(state === 'speaking'));
 
 function add(who, text, note, exampleId) {
   const entry = document.createElement('article');
@@ -142,7 +94,7 @@ function reviewNote(review) {
   return '';
 }
 function guided(text) {
-  const hi = el('lang').value === 'hi-IN';
+  const hi = humexVoice.lang.apiLanguage(text) === 'hi';
   if (/puzzle|पहेली/i.test(text)) {
     puzzle = true;
     return hi ? 'तीन डिब्बों में चार-चार पेंसिल हैं। कुल कितनी पेंसिल हैं?' : 'Three boxes each hold four pencils. How many pencils are there altogether?';
@@ -177,7 +129,7 @@ async function send(text) {
     const response = await request('/api/humex/chat', {
       method:'POST', headers:{'Content-Type':'application/json'},
       signal:AbortSignal.timeout(60000),
-      body:JSON.stringify({message:text, history:past, language:el('lang').value.split('-')[0],
+      body:JSON.stringify({message:text, history:past, language:humexVoice.lang.apiLanguage(text),
         subject:/python|code|error|def |print\(/i.test(text) ? 'Python' : ''})
     });
     const data = await response.json();
@@ -191,6 +143,7 @@ async function send(text) {
     el('notice').textContent = 'Guided demo · Live tutor unavailable';
   }
   pending = false;
+  update();
   add('Humo', reply, note, exampleId);
   speak(reply);
 }
@@ -203,14 +156,12 @@ field.addEventListener('keydown', event => {
   }
 });
 document.querySelectorAll('[data-start]').forEach(button => button.onclick = () => { warmUp(); send(button.dataset.start); });
-el('sound').disabled = !synth;
-el('sound').onclick = () => { voice = !voice; if (!voice) silence(); update(); };
 el('mic').onclick = () => {
   warmUp();
   if (listening) { listening.stop(); return; }
   silence();
   const session = new Recognition();
-  session.lang = el('lang').value;
+  session.lang = humexVoice.lang.micLang();
   session.onresult = event => {
     const text = event.results[0][0].transcript;
     listening = null;
