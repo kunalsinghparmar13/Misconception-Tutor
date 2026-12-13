@@ -100,6 +100,10 @@ def main() -> None:
 
     rng = random.Random(SEED)
     adapter = find_one("adapter_config.json", "current adapter").parent
+    if not (adapter / "tokenizer.json").exists():
+        # The repo keeps one tokenizer.json per base model; other adapter folders hold tokenizer.shared.json instead.
+        raise SystemExit(f"{adapter} has no tokenizer.json. Before uploading the adapter, run "
+                         "python LLM/tutor_agents/shared_tokenizer.py in the repo to restore it.")
     train_rows, eval_rows, counts = build_dataset(rng)
 
     # Start FROM the current fine-tuned adapter, so everything it already learned is kept.

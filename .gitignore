@@ -38,3 +38,8 @@ LLM/eval/judgebench/*.log
 LLM/data/v4/
 LLM/data/v4_src/
 LLM/data/train_data_v4.zip
+
+# Restored at load time from the shared copy named in each folder's tokenizer.shared.json
+LLM/tokenizer.json
+LLM/gemma-v3/tokenizer.json
+LLM/humex-v6/tokenizer.json
