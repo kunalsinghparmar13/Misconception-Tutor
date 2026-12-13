@@ -1,9 +1,10 @@
-from __future__ import annotations
 """
 LLM Abstraction Layer
 
 Provider-agnostic interface for multiple LLM backends.
 """
+
+from __future__ import annotations
 
 from llm.cli.selector import interactive_select
 from llm.core.interface import LLMProvider

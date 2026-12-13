@@ -1,5 +1,6 @@
-from __future__ import annotations
 """Provider adapters for multiple LLM backends."""
+
+from __future__ import annotations
 
 from llm.providers.astraflow import AstraflowCNProvider, AstraflowProvider
 from llm.providers.atlas import AtlasProvider

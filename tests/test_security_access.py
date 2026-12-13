@@ -281,3 +281,26 @@ def test_parent_process_is_not_dumpable():
     libc = ctypes.CDLL(None)
     assert libc.prctl(3, 0, 0, 0, 0) == 0  # PR_GET_DUMPABLE
     assert "State" in status
+
+
+# ------------------------------------------------------------------------------------------- contributor routes kept
+
+def test_indic_languages_is_public_and_lists_the_catalog(signed_in):
+    res = signed_in.get("/api/indic/languages")  # no token: the language picker needs it before sign-in
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["default"] == "en" and body["languages"]
+
+
+def test_explain_back_history_needs_sign_in_and_shows_only_your_own(signed_in):
+    conn = backend_code.get_connection()
+    mark = f"feedback-{uuid.uuid4()}"
+    gamification.save_explain_back(conn, ALICE, "M1_add_across", "Alice's own words", 3, mark, session_id="s1")
+    conn.commit()
+    conn.close()
+    assert signed_in.get("/api/explain-back/history").status_code == 401
+    alice = signed_in.get("/api/explain-back/history", headers=H("alice-token")).get_json()
+    assert alice["count"] >= 1
+    assert any(h.get("feedback") == mark for h in alice["history"])
+    bob = signed_in.get(f"/api/explain-back/history?learner_id={ALICE}", headers=H("bob-token")).get_json()
+    assert all(h.get("feedback") != mark for h in bob["history"])  # ?learner_id= is ignored

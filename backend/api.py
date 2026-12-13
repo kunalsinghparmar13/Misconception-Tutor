@@ -171,8 +171,8 @@ def auth_script():
 
 
 @app.get("/config.js")
-def public_config():
-    """Supabase project URL and publishable key for the browser (both are public values)."""
+def config_script():
+    """/config.js: auth.public_config() (Supabase URL and publishable key, both public) as a browser script."""
     config = {**auth.public_config(), "authRequired": auth.auth_required()}
     body = "window.SUPABASE_CONFIG = " + json.dumps(config) + ";\n"
     return Response(body, mimetype="application/javascript")
@@ -397,29 +397,6 @@ def _award(learner_id: str, action: str, key: str, correct: Optional[bool] = Non
 # ==============================================================================
 # SECTION 5: LEARNER PROFILE & TEACHER ANALYTICS
 # ==============================================================================
-
-@app.get("/api/learner/profile")
-def get_learner_profile():
-    """Returns student's latent concept mastery (BKT) and bug rate curves."""
-    learner_id = _current_learner_id()
-    masteries = backend_code.get_learner_mastery(learner_id)
-    bug_rates = backend_code.compute_bug_rates(learner_id)
-    beliefs = backend_code.compute_belief_scores(learner_id)
-
-    # Seed baseline masteries if student is new
-    all_bugs = list(backend_code.ALL_BUGS.keys())
-    for b in all_bugs:
-        if b not in masteries:
-            masteries[b] = backend_code.DEFAULT_BKT_PARAMS["p_init"]
-
-    return jsonify({
-        "learner_id": learner_id,
-        "masteries": masteries,
-        "bug_rates": bug_rates,
-        "belief_scores": beliefs,
-        "practice_progress": backend_code.get_practice_progress(learner_id),
-    })
-
 
 @app.get("/api/practice/progress")
 def get_practice_progress():

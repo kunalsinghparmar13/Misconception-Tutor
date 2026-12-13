@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterator, Optional, Tuple
 
 from flask import Response, current_app, jsonify, request, stream_with_context
 
+from backend.humex.config import _env
 from backend.humex.routes import humex_bp
 from backend.security.sanitizer import sanitize_input_text
 
@@ -34,11 +35,6 @@ MAX_CHARS = 1000
 MAX_CONTEXT_CHARS = 300
 LANGUAGE_CODE_MODELS = {"eleven_flash_v2_5", "eleven_turbo_v2_5"}   # only these accept an explicit language_code
 SPEAKER_BOOST_MODELS = {"eleven_multilingual_v2"}                    # use_speaker_boost exists only on this one
-
-
-def _env(name: str) -> Optional[str]:
-    value = os.getenv(name)
-    return value.strip() if value and value.strip() else None
 
 
 def _float_env(name: str, default: float) -> float:
