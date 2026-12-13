@@ -38,20 +38,40 @@ $Python = if ($Python -eq "python") { "python" } else { (Resolve-Path $Python).P
 Write-Host "Using Python: $Python"
 
 # ---------------------------------------------------------------- stop old servers (and their restart loops)
-$PidFile = Join-Path $PSScriptRoot "models.pids"
-if (Test-Path $PidFile) {
-    Get-Content $PidFile | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
-    Remove-Item $PidFile
+# Stop every model server and its restart loop. The saved ids (models.pids) are not enough: a loop from an older
+# start, or one whose id file was lost, restarts Python 10 seconds after it is killed, with its OLD adapter list.
+# So also find the loops and servers by their command line. Stopping a process started as Administrator needs an
+# Administrator window; say so instead of failing silently.
+function Stop-ModelServers {
+    $PidFile = Join-Path $PSScriptRoot "models.pids"
+    $ids = @()
+    if (Test-Path $PidFile) { $ids += Get-Content $PidFile; Remove-Item $PidFile }
+    $ids += Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and ($_.CommandLine -like '*run-800?.ps1*' -or $_.CommandLine -like '*model_server.py*') -and $_.ProcessId -ne $PID } |
+        ForEach-Object { $_.ProcessId }
+    foreach ($port in 8001, 8002) {
+        $ids += Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess }
+    }
+    foreach ($id in ($ids | Where-Object { $_ } | Sort-Object -Unique)) {
+        if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { continue }   # already gone
+        # "Access is denied" also comes back as ProcessCommandException, so catch everything and report it.
+        try { Stop-Process -Id $id -Force -ErrorAction Stop }
+        catch { Write-Warning "Could not stop process $id ($($_.Exception.Message)). Run this in an Administrator PowerShell." }
+    }
+    Start-Sleep 2
+    foreach ($port in 8001, 8002) {
+        if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+            throw "Port $port is still in use by an old model server. Open PowerShell as Administrator and run this again."
+        }
+    }
 }
+Stop-ModelServers
+$PidFile = Join-Path $PSScriptRoot "models.pids"
 $LogDir = Join-Path $PSScriptRoot "logs"
 New-Item -ItemType Directory -Force $LogDir | Out-Null
-foreach ($port in 8001, 8002) {
-    Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-        ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
-}
 
 # ---------------------------------------------------------------- start one model in its own window, with a restart loop
-function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "", $Log = "model.log") {
+function Start-Model($Title, $Adapter, $Port, $Name, $Token, $Extra = "", $Log = "model.log", $Thinking = "") {
     $cmd = @"
 `$Host.UI.RawUI.WindowTitle = '$Title (port $Port)'
 Set-Location '$Root'
@@ -61,6 +81,7 @@ Set-Location '$Root'
 `$env:MODEL_SERVER_TOKEN = '$Token'
 `$env:LLM_LOAD_4BIT = '1'
 `$env:LLM_EXTRA_ADAPTERS = '$Extra'
+`$env:LLM_THINKING_ADAPTERS = '$Thinking'
 `$env:MODEL_MAX_QUEUE = '3'
 `$env:PYTHONUNBUFFERED = '1'
 `$log = '$LogDir\$Log'
@@ -101,13 +122,27 @@ function Wait-Ready($Port, $Title) {
 }
 
 # Load one model at a time so they do not fight over GPU memory while loading.
-# The retrained gemma-v2 is loaded next to the live adapter ("adapter": "v2" per request) so it can be benchmarked
-# without changing what the app uses. Make it the main adapter only after it passes the benchmark gate.
-Start-Model "Gemma main tutor" "LLM" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "v2=LLM\gemma-v2" "gemma.log"
+# gemma-v2 passed the benchmark gate (41.1% -> 51.1% on 400 questions, 0% looping replies), so it is the main adapter.
+# The old v1 adapter stays loaded as "v1" ("adapter": "v1" per request) for comparison and a quick rollback.
+$gemmaExtra = "v1=LLM"
+# gemma-v3 loads beside v2 (as "v3") so it can be benchmarked; v2 stays main until v3 passes the gate.
+if (Test-Path (Join-Path $Root "LLM\gemma-v3\adapter_model.safetensors")) { $gemmaExtra += ",v3=LLM\gemma-v3" }
+# Adapters made by train-on-pc.ps1 load as extras too, so they can be benchmarked before anything routes to them.
+if (Test-Path (Join-Path $Root "LLM\gemma-v4\adapter_model.safetensors")) { $gemmaExtra += ",v4=LLM\gemma-v4" }
+Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN $gemmaExtra "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
 # (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
-Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex" "humex.log"
+# v4 ("solver") always thinks before it answers (LLM_THINKING_ADAPTERS): +8 points on the 400-question benchmark.
+# Humo's spoken coach (v6, the main adapter) does not, so spoken replies stay fast.
+# "debugger" (tracing code, finding the bug line, the first wrong maths step) is a separate adapter trained from a
+# copy of v4, so v4 itself never changes. It loads whenever its folder exists, but the app only sends work to it
+# after it passes the gate (until then nothing routes to "debugger").
+$humexExtra = "solver=LLM\humex"
+if (Test-Path (Join-Path $Root "LLM\humex-debugger\adapter_model.safetensors")) { $humexExtra += ",debugger=LLM\humex-debugger" }
+if (Test-Path (Join-Path $Root "LLM\humex-debugger-v2\adapter_model.safetensors")) { $humexExtra += ",debugger2=LLM\humex-debugger-v2" }
+if (Test-Path (Join-Path $Root "LLM\humex-solver-v5\adapter_model.safetensors")) { $humexExtra += ",solver5=LLM\humex-solver-v5" }
+Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN $humexExtra "humex.log" "solver"
 Wait-Ready 8002 "Humex"
 
 # Let the Mac reach both ports over Tailscale / the LAN (needs an Administrator window; skipped otherwise).

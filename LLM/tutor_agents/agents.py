@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from . import grounding as gr
 from . import verdicts
-from . import parsing, prompts
+from . import parsing, prompts, retrieval
 from .model_client import ChatResult, ModelClient
 
 EXPLAIN_HEADINGS = {
@@ -115,8 +115,9 @@ class Agent:
         thinking = env_flag("LLM_SOLVE_THINKING") if self.solves else None
         if thinking is not None:
             extra["thinking"] = thinking
-        if client is not None and os.getenv("TUTOR_CODE_ADAPTER"):  # e.g. "solver" = Humex v4, once the PC loads it
-            extra["adapter"] = os.environ["TUTOR_CODE_ADAPTER"]
+        code_adapter = os.getenv("TUTOR_CODE_ADAPTER", "solver").strip()  # Humex v4 writes the code, always thinking
+        if client is not None and code_adapter.lower() not in {"", "main", "default"}:
+            extra["adapter"] = code_adapter
         return (client or self.client).chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             max_tokens=self.max_tokens,
@@ -140,6 +141,10 @@ class ExplainerAgent(Agent):
         user = f"Learner's message:\n{question}\n"
         if grounding.facts_block():
             user += f"\n{grounding.facts_block()}\n"
+        if not confirming:  # RAG: named misconceptions from real student errors (there is nothing to diagnose
+            known = retrieval.context_block(question)  # when the learner is right)
+            if known:
+                user += f"\n{known}\n"
         if feedback:
             user += "\nA reviewer found problems with your previous attempt. Fix them:\n" + "\n".join(f"- {f}" for f in feedback) + "\n"
         res = self._ask(system, user)

@@ -124,6 +124,12 @@ def thinking_enabled(override: Optional[bool] = None) -> bool:
     return bool(override) if override is not None else _truthy(os.getenv("LLM_THINKING"), "0")
 
 
+def always_thinking_adapters() -> set:
+    """``LLM_THINKING_ADAPTERS="solver"``: adapters that ALWAYS think, whatever a request asks. Humex v4 ("solver")
+    solves and reviews, where thinking gave about +8 points on the benchmark; Humo's spoken coach (v6) stays fast."""
+    return {a.strip() for a in os.getenv("LLM_THINKING_ADAPTERS", "").split(",") if a.strip()}
+
+
 def template_kwargs(family: str, thinking: Optional[bool] = None) -> Dict[str, Any]:
     """Extra arguments for apply_chat_template; only Qwen's template understands enable_thinking."""
     return {"enable_thinking": thinking_enabled(thinking)} if family == "qwen" else {}
@@ -388,6 +394,8 @@ class _BaseBackend:
         import torch
 
         thinking, stop = opts.get("thinking"), opts.get("stop") or []
+        if active in always_thinking_adapters():
+            thinking = True
 
         tok = self.tokenizer  # type: ignore[attr-defined]
         device = self.model.device  # type: ignore[attr-defined]

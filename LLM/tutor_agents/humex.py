@@ -270,9 +270,11 @@ def review_thinking() -> Optional[bool]:
 
 
 def review_adapter() -> Optional[str]:
-    """HUMEX_REVIEW_ADAPTER=solver: review with a different adapter on the same model server (LLM_EXTRA_ADAPTERS),
-    e.g. v4, which reasons better than v6. Unset: the server's main adapter (v6, trained on the review format)."""
-    return (os.getenv("HUMEX_REVIEW_ADAPTER") or "").strip() or None
+    """Which adapter on the Humex server reviews Humo's replies. Default "solver" (v4, which reasons better than v6
+    and always thinks on the PC, LLM_THINKING_ADAPTERS). HUMEX_REVIEW_ADAPTER overrides it; set it to "main" for the
+    server's main adapter (v6). A server that has not loaded "solver" answers with its main adapter anyway."""
+    value = os.getenv("HUMEX_REVIEW_ADAPTER", "solver").strip()
+    return None if value.lower() in {"", "main", "default"} else value
 
 
 class HumexCoach:

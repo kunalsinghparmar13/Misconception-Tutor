@@ -14,8 +14,8 @@ Then run:
   !pip install -q unsloth
   !python /kaggle/working/app/LLM/train/continue_training.py
 
-Output: /kaggle/working/<adapter>-learners-<date>/ (+ .zip) - the new adapter. To serve it right away in the
-same session:  LLM_ADAPTER_PATH=<that folder> python /kaggle/working/app/LLM/serve/kaggle_serve_fast.py
+Output: /kaggle/working/<adapter>-learners-<date>/ (+ .zip) - the new adapter. To serve it, copy it to the
+home PC's LLM folder and add it in deploy/home-pc/start-models.ps1.
 Settings (env): EPOCHS (1), LEARNING_RATE (2e-5), REPLAY_RATIO (3 old examples per learner example),
 MAX_REPLAY (3000), MAX_SEQ (1024), EVAL_FRACTION (0.1), SEED (42).
 """
@@ -172,7 +172,7 @@ def main() -> None:
               f"({'better' if after < before else 'NOT better - check the data before using this adapter'})")
     print("New adapter:", out)
     print("Zip:", zip_path)
-    print(f"Serve it now:  LLM_ADAPTER_PATH={out} python /kaggle/working/app/LLM/serve/kaggle_serve_fast.py")
+    print("To serve it: copy it to the home PC's LLM folder and add it in deploy/home-pc/start-models.ps1")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,23 @@
+{
+  "base_model": "unsloth/Qwen3.5-4B",
+  "init_adapter": "humex v4 (solver)",
+  "recipe": "copy of v4, low LR, 1 epoch, best eval checkpoint, early stopping, v4 verified replay",
+  "thinking": "off",
+  "epochs_max": 1.0,
+  "epochs_done": 1.0,
+  "learning_rate": 5e-05,
+  "lora_r": 32,
+  "max_seq": 2048,
+  "rows": {
+    "code_tracing": 1500,
+    "debug_bugs": 687,
+    "step_check": 1500,
+    "debug_mathdial": 1500,
+    "replay_v4_verified": 521,
+    "eval": 285
+  },
+  "train_loss": 0.2193,
+  "best_eval_loss": 0.1294,
+  "minutes": 83.2,
+  "finished_utc": "20261212-1753"
+}

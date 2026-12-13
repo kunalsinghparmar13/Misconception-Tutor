@@ -212,17 +212,92 @@ def tracing_rows(n: int, rng) -> list:
     return rows
 
 
+# ---------------------------------------------------------------------------------------------- first wrong step
+# The Explainer must say "the exact step where their work first goes off track". These rows teach that with
+# exact labels: a worked solution is computed step by step, then (in 80% of rows) one step's result is changed
+# and every later step carries the wrong value on, as a real slip would. That step is the first error.
+STORIES = [
+    ("A shop has {a} boxes of {b} pens. It sells {c} pens and then gets {d} more boxes. How many pens now?",
+     [("{a} boxes x {b} pens", "*", "a", "b"), ("minus {c} sold", "-", None, "c"), ("{d} boxes x {b} pens", "*", "d", "b"),
+      ("add the new pens", "+", None, None)]),
+    ("Riya saves {a} rupees a week for {b} weeks, spends {c} rupees, then saves {d} more rupees. How much does she have?",
+     [("{a} a week x {b} weeks", "*", "a", "b"), ("minus {c} spent", "-", None, "c"), ("plus {d} more", "+", None, "d")]),
+    ("A train goes {a} km/h for {b} hours, then {c} km/h for {d} hours. How far does it go in total?",
+     [("{a} x {b}", "*", "a", "b"), ("{c} x {d}", "*", "c", "d"), ("add both distances", "+", None, None)]),
+]
+
+
+def _steps(story, v):
+    """(text, value) for each step, computed exactly."""
+    out, prev, results = [], None, []
+    for text, op, x, y in story:
+        left = v[x] if x else prev
+        right = v[y] if y else (results[-2] if len(results) >= 2 else prev)
+        value = {"*": left * right, "+": left + right, "-": left - right}[op]
+        out.append([text.format(**v), op, left, right, value])
+        results.append(value)
+        prev = value
+    return out
+
+
+def step_check_rows(n: int, rng) -> list:
+    rows = []
+    while len(rows) < n:
+        question, story = rng.choice(STORIES)
+        v = {"a": rng.randint(3, 15), "b": rng.randint(4, 12), "c": rng.randint(2, 20), "d": rng.randint(2, 9)}
+        steps = _steps(story, v)
+        if any(s[4] < 0 for s in steps):
+            continue
+        bad = rng.randrange(len(steps)) if rng.random() < 0.8 else None
+        if bad is not None:  # one slip, then the later steps honestly use the wrong number
+            steps[bad][4] += rng.choice([-10, -2, -1, 1, 2, 10])
+            for k in range(bad + 1, len(steps)):
+                text, op, x, y = story[k]
+                left = v[x] if x else steps[k - 1][4]
+                right = v[y] if y else (steps[k - 2][4] if k >= 2 else steps[k - 1][4])
+                steps[k][2:] = [left, right, {"*": left * right, "+": left + right, "-": left - right}[op]]
+        sym = {"*": "x", "+": "+", "-": "-"}
+        lines = "\n".join(f"Step {i + 1}: {t}: {lhs} {sym[op]} {rhs} = {val}" for i, (t, op, lhs, rhs, val) in enumerate(steps))
+        q = question.format(**v)
+        none_label = rng.choice(["0", "-1"])
+        prompt = (f"{q}\n\nA learner's working:\n{lines}\n\nWhich is the FIRST step with a mistake? Check each step's "
+                  f"arithmetic. Write the final line as 'Answer: <step number>', or 'Answer: {none_label}' if every step is correct.")
+        if bad is None:
+            reply = "Each step's arithmetic checks out:\n" + "\n".join(
+                f"Step {i + 1}: {lhs} {sym[op]} {rhs} = {val}, correct." for i, (_, op, lhs, rhs, val) in enumerate(steps))
+            reply += f"\nAnswer: {none_label}"
+        else:
+            checks = [f"Step {i + 1}: {lhs} {sym[op]} {rhs} = {val}, correct." for i, (_, op, lhs, rhs, val) in enumerate(steps[:bad])]
+            _, op, lhs, rhs, val = steps[bad]
+            right = {"*": lhs * rhs, "+": lhs + rhs, "-": lhs - rhs}[op]
+            checks.append(f"Step {bad + 1}: {lhs} {sym[op]} {rhs} is {right}, not {val}. This is the first mistake; "
+                          "later steps carry the wrong number on.")
+            reply = "\n".join(checks) + f"\nAnswer: {bad + 1}"
+        rows.append({"messages": [{"role": "user", "content": prompt}, {"role": "assistant", "content": reply}],
+                     "category": "step-" + ("none" if bad is None else str(bad + 1))})
+    return rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=ROOT / "LLM" / "data" / "skills")
     ap.add_argument("--n", type=int, default=600, help="rows per file")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--only", choices=["correct_is_correct", "code_tracing", "step_check"],
+                    help="build one file and leave the others as they are")
     args = ap.parse_args()
     rng = random.Random(args.seed)
-    if gr.run_code("print(1)") is None:
-        raise SystemExit("The app sandbox is not importable: run from the repo root with PYTHONPATH=.:src:LLM")
+    if args.only == "step_check":  # pure arithmetic, needs no sandbox
+        builders = {"step_check": lambda: step_check_rows(args.n, rng)}
+    else:
+        if gr.run_code("print(1)") is None:
+            raise SystemExit("The app sandbox is not importable: run from the repo root with PYTHONPATH=.:src:LLM")
+        builders = {"correct_is_correct": lambda: maths_rows(args.n, rng), "code_tracing": lambda: tracing_rows(args.n, rng),
+                    "step_check": lambda: step_check_rows(args.n, rng)}
+        if args.only:
+            builders = {args.only: builders[args.only]}
     args.out.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("correct_is_correct", maths_rows(args.n, rng)), ("code_tracing", tracing_rows(args.n, rng))):
+    for name, rows in ((name, build()) for name, build in builders.items()):
         cats = {}
         with (args.out / f"{name}.jsonl").open("w", encoding="utf-8") as f:
             for r in rows:

@@ -23,3 +23,18 @@ deploy/home-pc/tokens.local
 model-tokens.txt
 deploy/home-pc/logs/
 deploy/home-pc/models.pids
+
+# Eedi competition data for RAG (Kaggle competition terms: do not redistribute; see LLM/data/misconceptions/README.md)
+LLM/data/misconceptions/*.csv
+LLM/eval/diagnosis/results/
+LLM/eval/diagnosis/*.log
+
+# JudgeBench copies and judge replies (test data, kept local)
+LLM/eval/judgebench/data/
+LLM/eval/judgebench/results/
+LLM/eval/judgebench/*.log
+
+# Next-round training data and the downloaded samples it is built from (kept local)
+LLM/data/v4/
+LLM/data/v4_src/
+LLM/data/train_data_v4.zip
