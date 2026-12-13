@@ -35,9 +35,10 @@ function talk(on) {
 
 // Speech: ex/voice.js speaks Humo's reply (studio voice when the server has it, otherwise the browser voice) and
 // reports its state. The talking animation follows that state: it plays only while Humo is actually speaking.
-const silence = () => humexVoice.stop();
-const speak = text => humexVoice.speak(text);
-const warmUp = () => humexVoice.unlock();
+// Plain function declarations on purpose: the preview's gestures-demo.js wraps speak() to keep Humo gesturing.
+function silence() { humexVoice.stop(); }
+function speak(text) { humexVoice.speak(text); }
+function warmUp() { humexVoice.unlock(); }
 humexVoice.on('state', state => talk(state === 'speaking'));
 
 function add(who, text, note, exampleId) {
