@@ -1,7 +1,7 @@
 # Sikora AI — repo context
 - Run: PYTHONPATH=src:.:LLM python -m backend.api (AUTH_REQUIRED=0 locally only; refused when APP_ENV=production)
 - Test: PYTHONPATH=src:.:LLM pytest -q --ignore=tests/e2e; ruff check backend tests; e2e: pytest -q tests/e2e (Playwright)
-- Never read: LLM/checkpoint-*, LLM/**/tokenizer.json, *.safetensors, *.glb, "UI and UX/vendor/", appdeploy/, LLM/eval/*/sets
+- Never read: LLM/checkpoint-*, LLM/**/tokenizer.json, *.safetensors, *.glb, "UI and UX/vendor/", LLM/eval/*/sets
 - Tutor graph: LLM/tutor_agents/graph.py (ground→explainer→solver⇄revise→practice→reviewer)
 - Grading is server-only: backend/answer_keys.py, practice_lab.py; never send answers to the browser; the Pyodide run-and-trace (ex/pyplay.js) is a preview only and must never grade
 - Learner id comes only from g.user (_current_learner_id); never from request bodies
