@@ -104,13 +104,21 @@ function Wait-Ready($Port, $Title) {
 # Load one model at a time so they do not fight over GPU memory while loading.
 # gemma-v2 passed the benchmark gate (41.1% -> 51.1% on 400 questions, 0% looping replies), so it is the main adapter.
 # The old v1 adapter stays loaded as "v1" ("adapter": "v1" per request) for comparison and a quick rollback.
-Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN "v1=LLM" "gemma.log"
+$gemmaExtra = "v1=LLM"
+# gemma-v3 loads beside v2 (as "v3") so it can be benchmarked; v2 stays main until v3 passes the gate.
+if (Test-Path (Join-Path $Root "LLM\gemma-v3\adapter_model.safetensors")) { $gemmaExtra += ",v3=LLM\gemma-v3" }
+Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN $gemmaExtra "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
 # (HUMEX_REVIEW_ADAPTER=solver in the app's .env).
 # v4 ("solver") always thinks before it answers (LLM_THINKING_ADAPTERS): +8 points on the 400-question benchmark.
 # Humo's spoken coach (v6, the main adapter) does not, so spoken replies stay fast.
-Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN "solver=LLM\humex" "humex.log" "solver"
+# "debugger" (tracing code, finding the bug line, the first wrong maths step) is a separate adapter trained from a
+# copy of v4, so v4 itself never changes. It loads whenever its folder exists, but the app only sends work to it
+# after it passes the gate (until then nothing routes to "debugger").
+$humexExtra = "solver=LLM\humex"
+if (Test-Path (Join-Path $Root "LLM\humex-debugger\adapter_model.safetensors")) { $humexExtra += ",debugger=LLM\humex-debugger" }
+Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN $humexExtra "humex.log" "solver"
 Wait-Ready 8002 "Humex"
 
 # Let the Mac reach both ports over Tailscale / the LAN (needs an Administrator window; skipped otherwise).

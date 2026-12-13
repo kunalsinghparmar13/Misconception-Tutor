@@ -16,13 +16,14 @@ Kaggle inputs (attach as datasets; NEVER attach misconception-tutor-secrets):
   1. a dataset with llm_train.jsonl              (the original tutor training data)
   2. a dataset with the skill data folder        (correct_is_correct.jsonl, code_tracing.jsonl, step_check.jsonl)
   3. optional: verified_gemma.jsonl              (build_verified_data.py: Gemma's own answers that passed exact checks)
+  3b. optional: python_*.jsonl                   (build_v3_data.py: MBPP solutions and IntroProg/CS1QA checks, run-tested)
   4. optional: user_training.jsonl               (scripts/export_user_training_data.py)
 Then:
   !git clone --depth 1 https://github.com/kunalsinghparmar13/Misconception-Tutor.git /kaggle/working/app
   !pip install -q unsloth
   !python /kaggle/working/app/LLM/train/retrain_gemma.py
 
-Output: /kaggle/working/gemma-tutor-v2-<date>/ (+ .zip) with run_info.json. Before serving it, pass the release gate
+Output: /kaggle/working/gemma-tutor-<VERSION, default v3>-<date>/ (+ .zip) with run_info.json. Before serving it, pass the release gate
 (LLM/eval/benchmarks_20/gate.py) against the current adapter's results.
 Settings (env): EPOCHS (2), LEARNING_RATE (1e-4), LORA_R (16), MAX_SEQ (1536), GENERAL_SHARE (0.25),
 EVAL_FRACTION (0.05), EVAL_STEPS (100), EARLY_STOP (3), MAX_TUTOR_ROWS (0 = all), SKILL_RATIO (0.6), SEED (42), SMOKE_TEST (0).
@@ -31,6 +32,7 @@ EVAL_FRACTION (0.05), EVAL_STEPS (100), EARLY_STOP (3), MAX_TUTOR_ROWS (0 = all)
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import random
@@ -88,7 +90,16 @@ def general_rows(n: int, rng: random.Random) -> list:
             rows.append({"messages": msgs})
         if len(rows) >= n // 2:
             break
-    gsm = load_dataset("openai/gsm8k", "main", split="train").shuffle(seed=SEED).select(range(n - len(rows)))
+    # GSM8K problems that also appear in the 400-question benchmark are skipped (gsm8k_exclude.json holds only
+    # their sha1 fingerprints), so the release gate measures skill, not memory.
+    skip = set()
+    for p in find_all("gsm8k_exclude.json") + [Path(__file__).with_name("gsm8k_exclude.json")]:
+        if p.exists():
+            skip |= set(json.loads(p.read_text())["sha1"])
+    print(f"GSM8K replay: skipping {len(skip)} benchmark problems", flush=True)
+    gsm = load_dataset("openai/gsm8k", "main", split="train").shuffle(seed=SEED)
+    gsm = [r for r in gsm if hashlib.sha1(re.sub(r"[^a-z0-9]+", " ", r["question"].lower()).strip().encode())
+           .hexdigest() not in skip][:n - len(rows)]
     for r in gsm:
         steps, final = r["answer"].split("####")
         lines = [re.sub(r"<<.*?>>", "", s).strip() for s in steps.strip().splitlines() if s.strip()]
@@ -116,12 +127,15 @@ def build(rng: random.Random):
     verified = [{"messages": r["messages"]} for p in find_all("verified_gemma*.jsonl") for r in load_jsonl(p)
                 if valid({"messages": r["messages"]})]
     learners = [r for p in find_all("user_training*.jsonl") for r in load_jsonl(p) if valid(r)]
-    own = tutor + skills + verified + learners
+    # Python rows whose labels come from running the code (build_v3_data.py): fixes Gemma's weakest part.
+    python = [{"messages": r["messages"]} for p in find_all("python_*.jsonl") for r in load_jsonl(p)
+              if valid({"messages": r["messages"]})]
+    own = tutor + skills + verified + learners + python
     general = general_rows(int(len(own) * GENERAL_SHARE / (1 - GENERAL_SHARE)), rng)
     rows = own + general
     rng.shuffle(rows)
     n_eval = max(20, int(len(rows) * EVAL_FRACTION))
-    counts = {"tutor": len(tutor), "skills": len(skills), "verified": len(verified), "learners": len(learners),
+    counts = {"tutor": len(tutor), "skills": len(skills), "verified": len(verified), "learners": len(learners), "python": len(python),
               "general": len(general),
               "eval": n_eval}
     print("Rows:", counts, flush=True)
@@ -141,6 +155,13 @@ def main() -> None:
     if SMOKE_TEST:
         train_rows, eval_rows = train_rows[:200], eval_rows[:40]
 
+    # Number format. Gemma 4 cannot train in float16 (Unsloth switches it to float32 and keeps some layers in
+    # bfloat16), and Kaggle's T4 has no bfloat16 hardware. Float16 loss scaling (fp16=True) then crashes on the first
+    # step: "_amp_foreach_non_finite_check_and_unscale_cuda not implemented for 'BFloat16'". So on a GPU without
+    # bfloat16, mixed precision is OFF (no loss scaler) and Unsloth handles the bfloat16 layers itself.
+    use_bf16 = torch.cuda.is_bf16_supported()
+    print(f"precision: {'bf16 mixed' if use_bf16 else 'no mixed precision (GPU has no bfloat16)'} "
+          f"(GPU: {torch.cuda.get_device_name(0)})", flush=True)
     model, tokenizer = FastModel.from_pretrained(model_name=BASE_MODEL, max_seq_length=MAX_SEQ, load_in_4bit=True,
                                                  full_finetuning=False)
     model = FastModel.get_peft_model(model, finetune_vision_layers=False, finetune_language_layers=True,
@@ -185,17 +206,17 @@ def main() -> None:
         weight_decay=0.01,
         logging_steps=10,
         eval_strategy="steps",
-        eval_steps=EVAL_STEPS,
+        eval_steps=10 if SMOKE_TEST else EVAL_STEPS,  # the smoke test must reach eval, save and best-model load too
         save_strategy="steps",
-        save_steps=EVAL_STEPS,
+        save_steps=10 if SMOKE_TEST else EVAL_STEPS,
         save_total_limit=2,
         load_best_model_at_end=True,       # keep the checkpoint with the lowest held-out loss, not the last one
         metric_for_best_model="eval_loss",
         greater_is_better=False,
         seed=SEED,
         report_to="none",
-        fp16=not torch.cuda.is_bf16_supported(),
-        bf16=torch.cuda.is_bf16_supported(),
+        fp16=False,                        # never: Gemma 4 + float16 loss scaling crashes (see the load above)
+        bf16=use_bf16,
     )
     callbacks = [EarlyStoppingCallback(early_stopping_patience=EARLY_STOP)]
     try:
@@ -211,7 +232,7 @@ def main() -> None:
     final = trainer.evaluate()["eval_loss"]
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
-    out = WORK / f"gemma-tutor-v2-{stamp}"
+    out = WORK / f"gemma-tutor-{os.getenv('VERSION', 'v3')}-{stamp}"
     model.save_pretrained(str(out))
     tokenizer.save_pretrained(str(out))
     info = {
