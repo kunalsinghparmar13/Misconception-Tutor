@@ -18,6 +18,8 @@ Kaggle inputs (attach as datasets; NEVER attach misconception-tutor-secrets):
   3. optional: verified_gemma.jsonl              (build_verified_data.py: Gemma's own answers that passed exact checks)
   3b. optional: python_*.jsonl                   (build_v3_data.py: MBPP solutions and IntroProg/CS1QA checks, run-tested)
   4. optional: user_training.jsonl               (scripts/export_user_training_data.py)
+  5. optional: extra_*.jsonl                     (build_v4_data.py: logic puzzles, Bridge, Eedi)
+On the home PC instead of Kaggle: deploy/home-pc/train-on-pc.ps1 sets KAGGLE_INPUT / KAGGLE_WORKING to local folders.
 Then:
   !git clone --depth 1 https://github.com/kunalsinghparmar13/Misconception-Tutor.git /kaggle/working/app
   !pip install -q unsloth
@@ -26,7 +28,8 @@ Then:
 Output: /kaggle/working/gemma-tutor-<VERSION, default v3>-<date>/ (+ .zip) with run_info.json. Before serving it, pass the release gate
 (LLM/eval/benchmarks_20/gate.py) against the current adapter's results.
 Settings (env): EPOCHS (2), LEARNING_RATE (1e-4), LORA_R (16), MAX_SEQ (1536), GENERAL_SHARE (0.25),
-EVAL_FRACTION (0.05), EVAL_STEPS (100), EARLY_STOP (3), MAX_TUTOR_ROWS (0 = all), SKILL_RATIO (0.6), SEED (42), SMOKE_TEST (0).
+EVAL_FRACTION (0.05), EVAL_STEPS (100), EARLY_STOP (3), MAX_TUTOR_ROWS (0 = all), SKILL_RATIO (0.6), MAX_PER_FILE (0 = all),
+SEED (42), SMOKE_TEST (0), VERSION (output name, default v3).
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ EVAL_STEPS = int(os.getenv("EVAL_STEPS", "100"))
 EARLY_STOP = int(os.getenv("EARLY_STOP", "3"))
 MAX_TUTOR_ROWS = int(os.getenv("MAX_TUTOR_ROWS", "0"))
 SKILL_RATIO = float(os.getenv("SKILL_RATIO", "0.6"))  # skill rows at most 60% of the tutor rows
+MAX_PER_FILE = int(os.getenv("MAX_PER_FILE", "0"))  # cap rows taken from each python_/extra_ file (0 = all)
 SEED = int(os.getenv("SEED", "42"))
 SMOKE_TEST = os.getenv("SMOKE_TEST", "0") == "1"
 END_OF_TURN = "<turn|>"
@@ -128,14 +132,20 @@ def build(rng: random.Random):
                 if valid({"messages": r["messages"]})]
     learners = [r for p in find_all("user_training*.jsonl") for r in load_jsonl(p) if valid(r)]
     # Python rows whose labels come from running the code (build_v3_data.py): fixes Gemma's weakest part.
-    python = [{"messages": r["messages"]} for p in find_all("python_*.jsonl") for r in load_jsonl(p)
-              if valid({"messages": r["messages"]})]
-    own = tutor + skills + verified + learners + python
+    python, extra = [], []
+    for target, pattern in ((python, "python_*.jsonl"), (extra, "extra_*.jsonl")):
+        for p in find_all(pattern):
+            rows = [{"messages": r["messages"]} for r in load_jsonl(p) if valid({"messages": r["messages"]})]
+            rng.shuffle(rows)
+            target += rows[:MAX_PER_FILE] if MAX_PER_FILE else rows  # no single source may dominate
+    # extra_*.jsonl (build_v4_data.py): logic puzzles so logic is not forgotten (v3 lost it), and real tutoring
+    # replies (Bridge, Eedi misconceptions).
+    own = tutor + skills + verified + learners + python + extra
     general = general_rows(int(len(own) * GENERAL_SHARE / (1 - GENERAL_SHARE)), rng)
     rows = own + general
     rng.shuffle(rows)
     n_eval = max(20, int(len(rows) * EVAL_FRACTION))
-    counts = {"tutor": len(tutor), "skills": len(skills), "verified": len(verified), "learners": len(learners), "python": len(python),
+    counts = {"tutor": len(tutor), "skills": len(skills), "verified": len(verified), "learners": len(learners), "python": len(python), "extra": len(extra),
               "general": len(general),
               "eval": n_eval}
     print("Rows:", counts, flush=True)
@@ -246,7 +256,9 @@ def main() -> None:
     print(json.dumps(info, indent=2))
     if info["train_loss"] < 0.2:
         print("WARNING: training loss is very low; check the release gate carefully for repetition (over-fitting).")
-    print("New adapter:", out, "| zip:", shutil.make_archive(str(out), "zip", str(out)))
+    if os.getenv("NO_ZIP") != "1":  # the zip is only for downloading from Kaggle
+        shutil.make_archive(str(out), "zip", str(out))
+    print("New adapter:", out)
 
 
 if __name__ == "__main__":

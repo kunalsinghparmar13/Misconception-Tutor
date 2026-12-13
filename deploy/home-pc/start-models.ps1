@@ -127,6 +127,8 @@ function Wait-Ready($Port, $Title) {
 $gemmaExtra = "v1=LLM"
 # gemma-v3 loads beside v2 (as "v3") so it can be benchmarked; v2 stays main until v3 passes the gate.
 if (Test-Path (Join-Path $Root "LLM\gemma-v3\adapter_model.safetensors")) { $gemmaExtra += ",v3=LLM\gemma-v3" }
+# Adapters made by train-on-pc.ps1 load as extras too, so they can be benchmarked before anything routes to them.
+if (Test-Path (Join-Path $Root "LLM\gemma-v4\adapter_model.safetensors")) { $gemmaExtra += ",v4=LLM\gemma-v4" }
 Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN $gemmaExtra "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; v4 ("solver") is loaded next to it on the same base for reasoning and reviewing
@@ -138,6 +140,8 @@ Wait-Ready 8001 "Gemma"
 # after it passes the gate (until then nothing routes to "debugger").
 $humexExtra = "solver=LLM\humex"
 if (Test-Path (Join-Path $Root "LLM\humex-debugger\adapter_model.safetensors")) { $humexExtra += ",debugger=LLM\humex-debugger" }
+if (Test-Path (Join-Path $Root "LLM\humex-debugger-v2\adapter_model.safetensors")) { $humexExtra += ",debugger2=LLM\humex-debugger-v2" }
+if (Test-Path (Join-Path $Root "LLM\humex-solver-v5\adapter_model.safetensors")) { $humexExtra += ",solver5=LLM\humex-solver-v5" }
 Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN $humexExtra "humex.log" "solver"
 Wait-Ready 8002 "Humex"
 

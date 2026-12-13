@@ -33,3 +33,8 @@ LLM/eval/diagnosis/*.log
 LLM/eval/judgebench/data/
 LLM/eval/judgebench/results/
 LLM/eval/judgebench/*.log
+
+# Next-round training data and the downloaded samples it is built from (kept local)
+LLM/data/v4/
+LLM/data/v4_src/
+LLM/data/train_data_v4.zip
