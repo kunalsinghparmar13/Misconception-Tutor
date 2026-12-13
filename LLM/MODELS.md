@@ -131,3 +131,10 @@ adapters are fine for research and the hackathon; commercial use is not cleared.
 | RuleCollection-32K | Humex | **check** |
 | CodeXGLUE Bugs2Fix | Humex | MIT (C-UDA terms for the data: **check**) |
 | LIMO (v5 only, not used) | – | – |
+
+## Archived training checkpoints
+
+`LLM/checkpoint-500/` and `LLM/checkpoint-923/` (intermediate checkpoints of the first Gemma run, 32 MB of
+tokenizer plus LFS weights each) were removed from the working tree on 2026-12-13. Nothing loads them; the served
+adapters are `LLM/` (v1), `LLM/gemma-v2/` and `LLM/gemma-v3/`. They remain in git history and in Git LFS: restore one
+with `git checkout <commit before removal> -- LLM/checkpoint-923`.
