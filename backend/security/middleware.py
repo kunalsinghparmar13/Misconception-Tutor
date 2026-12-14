@@ -27,9 +27,12 @@ ADMIN_PATHS = frozenset({
     "/api/security/audit",
     "/api/llm/dataset",
     "/api/llm/dataset/export",
+    "/api/teacher/analytics",
 })
 
 # Resource-intensive endpoints requiring stricter rate limit bounds
+PYODIDE_CDN = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
+
 HEAVY_COMPUTE_PATHS = frozenset({
     "/api/tutor/stream",
     "/api/tutor",
@@ -96,14 +99,18 @@ def apply_security_headers(response: Response) -> Response:
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     
     # Modern OWASP & Browser Defense Headers
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=()"  # Humo listens through the mic
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     
-    # Content-Security-Policy (CSP) allowing local assets, Google Fonts, and Supabase JS CDN
+    # Content-Security-Policy: scripts only from this server (third-party libraries are self-hosted in
+    # "UI and UX/vendor/" and pinned with integrity hashes); styles and fonts may come from Google Fonts.
+    # One exception: the in-browser Python preview (ex/pytrace-worker.js) loads Pyodide v0.26.4 from its CDN
+    # path only (about 10 MB of WebAssembly, too large to vendor) and needs 'wasm-unsafe-eval' to compile it.
+    # Its results are a preview; grading always runs on the server.
     csp_directives = [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+        f"script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' {PYODIDE_CDN}",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com data:",
         "img-src 'self' data: blob: https:",

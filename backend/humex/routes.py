@@ -91,7 +91,8 @@ def _remember_for_training(data: Dict[str, Any], reply: Dict[str, Any]) -> Optio
     """Save a signed-in learner's turn so Humo can learn from real conversations in the next training round.
     The id is made here and the save runs in the background, so the spoken reply is never delayed by it."""
     user = getattr(g, "user", None) or {}
-    if not user.get("id") or not training_store.enabled() or not training_store.humex_turn_is_learnable(reply):
+    if not user.get("id") or user.get("anonymous") or not training_store.enabled() \
+            or not training_store.humex_turn_is_learnable(reply):
         return None
     example_id = str(uuid.uuid4())
     threading.Thread(target=training_store.save_humex_turn, daemon=True,
@@ -109,7 +110,8 @@ def feedback():
     if rating not in ("helpful", "unhelpful") or not example_id:
         return jsonify({"error": "Send example_id and rating ('helpful' or 'unhelpful')."}), 400
     user = getattr(g, "user", None) or {}
-    return jsonify({"saved": training_store.rate_example(user.get("id"), example_id, rating)})
+    user_id = None if user.get("anonymous") else user.get("id")
+    return jsonify({"saved": training_store.rate_example(user_id, example_id, rating)})
 
 
 @humex_bp.get("/health")

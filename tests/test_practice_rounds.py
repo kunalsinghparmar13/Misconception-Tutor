@@ -3,7 +3,7 @@
 from backend.api import app
 from tutor_agents import ModelClient, TutorPipeline, set_pipeline
 from tutor_agents.agents import PracticeItem, _similar, practice_key
-from tutor_agents.pipeline import _next_level, round_status
+from tutor_agents.pipeline import _next_level, round_status, practice_store
 
 EXPLAIN = """Misconception: Adding tops and bottoms directly
 What went wrong: You added 1+1 and 4+6.
@@ -98,7 +98,9 @@ def test_full_loop_distinct_problems_then_new_round_then_mastery():
 
         # round 2: all right -> mastered, no further rounds
         for q in r2["questions"]:
-            info = client.post("/api/practice/submit", json={"practice_id": q["id"], "answer": q["correct_answer"]}).get_json()["round"]
+            answer = practice_store.get(q["id"])["correct_answer"]  # the key stays on the server
+            assert "correct_answer" not in q
+            info = client.post("/api/practice/submit", json={"practice_id": q["id"], "answer": answer}).get_json()["round"]
         assert info["mastered"] and info["accuracy"] == 1.0
         assert client.post("/api/practice/next", json={"set_id": r2["set_id"]}).status_code == 409
     finally:

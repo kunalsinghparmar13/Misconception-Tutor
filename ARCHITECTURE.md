@@ -27,7 +27,7 @@ flowchart TD
 
     subgraph GatewayLayer ["3. Dual-Stack Application Server (backend/api.py)"]
         Server["Unified Flask Engine (Dual-Stack IPv6 '::' & IPv4 '127.0.0.1:8000')"]
-        Endpoints["REST API Endpoints:\n• POST /api/diagnose\n• POST /api/llm/answer\n• POST /api/python/debug\n• POST /api/llm/train\n• GET /api/learner/profile\n• GET /api/security/audit"]
+        Endpoints["REST API Endpoints:\n• POST /api/diagnose\n• POST /api/llm/answer\n• POST /api/python/debug\n• GET /api/llm/train/status\n• GET /api/learner/profile\n• GET /api/security/audit"]
     end
 
     subgraph CognitiveEngines ["4. Cognitive & Reasoning Engines"]
@@ -48,7 +48,7 @@ flowchart TD
         Supabase["Supabase Cloud Postgres (PostgREST API + RLS)\n• Learner Study Sessions (tutor_sessions)\n• Practice Attempts (practice_attempts)\n• Bayesian Knowledge Tracing (bkt_states)\n• Real-Time Alerts (learner_notifications)\n• Continuous Training Examples (training_examples)"]
         SQLite["Local SQLite Cache (data/tutor.db · WAL Mode)\n• Offline & Low-Latency Fallback\n• Pre-Seeded Starter Cohort Demo Data\n• Write-Ahead Logging & Volume Persistence"]
         Dataset["Continuous Training Dataset (LLM/data/continuous_training_dataset.jsonl)\n• 80+ Structured Instruction-Tuning Pairs\n• Quality Tagging & Human Feedback Ratings"]
-        Trainer["Continuous Fine-Tuning Orchestrator (backend/trainer.py)\n• Gradient Descent Optimization Simulation\n• Loss Descent Monitoring (0.5226 → 0.1710)\n• Checkpoint Advancement (checkpoint-923 → 1003 → 1083)"]
+        Trainer["Offline LoRA training (LLM/train/)\n• build_verified_data.py keeps only checked answers\n• Runs outside the app (Kaggle or a GPU PC)"]
     end
 
     %% Data Connections
@@ -70,7 +70,7 @@ flowchart TD
     Providers --> Dataset
 
     Dataset --> Trainer
-    Trainer -.->|"Updates Active Model Checkpoint"| Providers
+    Trainer -.->|"New adapter, after evaluation"| Providers
     SQLite -.->|"Latent Mastery P(L)"| View4
 ```
 
@@ -88,7 +88,6 @@ sequenceDiagram
     participant Engine as Cognitive Engines (Math / Python / Solver)
     participant BKT as Bayesian Knowledge Tracing (SQLite)
     participant Dataset as Continuous Training Dataset (JSONL)
-    participant Trainer as LoRA Trainer & Checkpoint Engine
 
     Student->>UI: Submits Answer / Python Code / Equation
     UI->>Sec: HTTP POST (/api/diagnose or /api/llm/answer)
@@ -105,12 +104,6 @@ sequenceDiagram
         API->>Dataset: Log Instruction-Tuning Pair (auto_verified)
         API-->>UI: Return Socratic Replay, Fix Hint, Corrected Code & Follow-up Drill
         UI-->>Student: Renders Step-by-Step Remediation & Invariant Checks
-        
-        opt Every 10 Samples / User Trigger
-            API->>Trainer: Trigger Continuous Fine-Tuning Run
-            Trainer->>Trainer: Perform LoRA Gradient Steps & Loss Descent
-            Trainer->>Trainer: Save checkpoint-1083 & Update Weights
-        end
     end
 ```
 
@@ -130,7 +123,7 @@ sequenceDiagram
 | **Security Headers** | [`backend/security/middleware.py`](file:///Users/_needtochill_/.gemini/antigravity/scratch/Misconception-Tutor/backend/security/middleware.py) | Injects `X-Content-Type-Options: nosniff`, `X-Frame-Options`, and enforces 120 req/min rate limit. |
 | **Memory Lifecycle** | [`backend/memory/lifecycle.py`](file:///Users/_needtochill_/.gemini/antigravity/scratch/Misconception-Tutor/backend/memory/lifecycle.py) | Tracks student sessions, cognitive intent signals, and historical misconception profiles. |
 | **Tool Harness** | [`backend/tools.py`](file:///Users/_needtochill_/.gemini/antigravity/scratch/Misconception-Tutor/backend/tools.py) / [`src/llm/`](file:///Users/_needtochill_/.gemini/antigravity/scratch/Misconception-Tutor/src/llm/) | Agentic tool executor registering mathematical and Python execution tools for LLMs. |
-| **Continuous Trainer** | [`backend/trainer.py`](file:///Users/_needtochill_/.gemini/antigravity/scratch/Misconception-Tutor/backend/trainer.py) | Executes gradient descent steps on interaction data, advancing checkpoints and lowering loss. |
+| **Offline Training** | `LLM/train/` | LoRA training scripts and notebooks, run outside the app; `build_verified_data.py` keeps only answers that pass exact checks. |
 | **Training Dataset** | [`continuous_training_dataset.jsonl`](file:///Users/_needtochill_/.gemini/antigravity/scratch/Misconception-Tutor/LLM/data/continuous_training_dataset.jsonl) | Streaming JSONL dataset storing student queries, verified solutions, and feedback ratings. |
 
 ---

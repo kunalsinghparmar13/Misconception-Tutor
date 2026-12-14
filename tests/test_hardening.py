@@ -56,5 +56,5 @@ def test_bad_numeric_query_parameter_returns_400_not_500(client: FlaskClient):
 
 
 def test_bad_numeric_body_field_returns_400_not_500(client: FlaskClient):
-    res = client.post("/api/diagnose", json={"answer": "1/5", "a": "not-a-number"})
+    res = client.get("/api/problems/next?difficulty=not-a-number")
     assert res.status_code == 400

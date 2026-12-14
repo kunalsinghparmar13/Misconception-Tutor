@@ -1,17 +1,25 @@
-"""Supabase cloud data persistence and synchronization for Sikora AI Tutor.
+"""Supabase copy of each signed-in learner's data (PostgREST).
 
-Provides cloud-native storage for learner study sessions, practice attempts,
-Bayesian Knowledge Tracing (BKT) mastery states, and notifications via PostgREST.
-Respects Row-Level Security (RLS) by passing the learner's JWT Bearer token when available,
-or using the server's service role key for system operations.
-Gracefully falls back to local SQLite if Supabase is unreachable or unconfigured.
+Two kinds of call, never mixed:
+
+* Learner calls use the learner's own access token with the public key, so Supabase's Row Level Security
+  decides what they may read or change. Nothing is sent without a token: an unsigned request can never
+  reach another learner's rows through this module.
+* Server-authoritative writes (mastery, graded practice, notifications) use SUPABASE_SECRET_KEY. Learners
+  can't write those tables themselves (see the 20261210 RLS migration), so scores can't be edited from the
+  browser. These writes always carry the verified user's id, and are skipped when the key isn't set.
+
+SQLite stays the primary store, so every function here fails soft: it logs and returns None/False.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
+import uuid
 from typing import Any, Dict, List, Optional
+
 import requests
 
 from backend import auth
@@ -21,344 +29,243 @@ _TIMEOUT = 5.0
 
 
 def is_configured() -> bool:
-    """True if Supabase URL and at least one API key are configured."""
-    return bool(auth.supabase_url() and (auth.publishable_key() or os.getenv("SUPABASE_SECRET_KEY")))
+    return bool(auth.supabase_url() and auth.publishable_key())
 
 
-def _build_headers(auth_token: Optional[str] = None, prefer_merge: bool = False) -> Dict[str, str]:
-    """Builds PostgREST request headers with appropriate auth and preferences."""
-    pub_key = auth.publishable_key()
-    sec_key = os.getenv("SUPABASE_SECRET_KEY")
+def _is_uuid(value: Any) -> bool:
+    try:
+        uuid.UUID(str(value))
+        return True
+    except (ValueError, TypeError):
+        return False
 
-    headers: Dict[str, str] = {
+
+def _user_headers(auth_token: Optional[str]) -> Optional[Dict[str, str]]:
+    if not auth_token or not is_configured():
+        return None
+    return {
+        "apikey": auth.publishable_key(),
+        "Authorization": f"Bearer {auth_token}",
         "Content-Type": "application/json",
         "Accept": "application/json",
+        "Prefer": "return=representation",
     }
 
-    prefer_values = ["return=representation"]
-    if prefer_merge:
-        prefer_values.append("resolution=merge-duplicates")
-    headers["Prefer"] = ", ".join(prefer_values)
 
-    if auth_token:
-        headers["apikey"] = pub_key
-        headers["Authorization"] = f"Bearer {auth_token}"
-    elif sec_key:
-        headers["apikey"] = sec_key
-        headers["Authorization"] = f"Bearer {sec_key}"
-    else:
-        headers["apikey"] = pub_key
-
-    return headers
-
-
-# ==============================================================================
-# 1. TUTOR SESSIONS
-# ==============================================================================
-
-def sync_tutor_session(
-    session_data: Dict[str, Any],
-    auth_token: Optional[str] = None,
-) -> Optional[str]:
-    """Persists a tutor session into Supabase tutor_sessions table."""
-    if not is_configured():
+def _service_headers() -> Optional[Dict[str, str]]:
+    key = os.getenv("SUPABASE_SECRET_KEY", "").strip()
+    if not key or not auth.supabase_url():
         return None
+    return {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Prefer": "return=minimal, resolution=merge-duplicates",
+    }
 
+
+def _url(table: str) -> str:
+    return f"{auth.supabase_url()}/rest/v1/{table}"
+
+
+def _safe_term(text: str) -> str:
+    """A search term with PostgREST filter syntax removed, so it can't add filters of its own."""
+    return re.sub(r"[^\w\s\-']", " ", text, flags=re.UNICODE).strip()[:80]
+
+
+# ------------------------------------------------------------------------------ tutor sessions (learner token)
+
+def sync_tutor_session(session_data: Dict[str, Any], auth_token: Optional[str] = None) -> Optional[str]:
+    headers = _user_headers(auth_token)
     sid = session_data.get("id")
-    learner_id = session_data.get("learner_id")
-    question = session_data.get("question") or ""
-    subject = session_data.get("subject") or "Mathematics"
-    misconception = session_data.get("misconception")
+    if not headers or not _is_uuid(sid):
+        return None
     result = session_data.get("result")
-    sample_id = session_data.get("sample_id")
-
     payload: Dict[str, Any] = {
-        "question": question[:4000],
-        "subject": subject[:100],
-        "misconception": misconception,
+        "id": str(sid),
+        "learner_id": str(session_data.get("learner_id") or ""),
+        "question": str(session_data.get("question") or "")[:4000],
+        "subject": str(session_data.get("subject") or "Mathematics")[:100],
+        "misconception": session_data.get("misconception"),
         "result": result if isinstance(result, (dict, list)) else {"text": str(result)},
     }
-    if sid:
-        payload["id"] = sid
-    if learner_id:
-        payload["learner_id"] = str(learner_id)
-    if sample_id:
-        payload["sample_id"] = str(sample_id)
-
     try:
-        url = f"{auth.supabase_url()}/rest/v1/tutor_sessions"
-        headers = _build_headers(auth_token, prefer_merge=True)
-        res = requests.post(url, json=payload, headers=headers, timeout=_TIMEOUT)
-        if res.status_code in (200, 201):
-            body = res.json()
-            row = body[0] if isinstance(body, list) and body else body
-            return str(row.get("id")) if isinstance(row, dict) and row.get("id") else sid
+        res = requests.post(_url("tutor_sessions"), json=payload, params={"on_conflict": "id"},
+                            headers={**headers, "Prefer": "return=minimal, resolution=merge-duplicates"}, timeout=_TIMEOUT)
+        if res.status_code in (200, 201, 204):
+            return str(sid)
         log.warning("Supabase sync_tutor_session HTTP %s: %s", res.status_code, res.text[:200])
-    except Exception as exc:
-        log.debug("Supabase sync_tutor_session error (falling back to local): %s", exc)
+    except requests.RequestException as exc:
+        log.info("Supabase sync_tutor_session failed (kept locally): %s", exc)
     return None
 
 
-def fetch_tutor_sessions(
-    learner_id: str,
-    limit: int = 50,
-    subject: Optional[str] = None,
-    search: Optional[str] = None,
-    auth_token: Optional[str] = None,
-) -> Optional[List[Dict[str, Any]]]:
-    """Fetches sessions for learner from Supabase. Returns None on network/config failure."""
-    if not is_configured():
+def fetch_tutor_sessions(learner_id: str, limit: int = 50, subject: Optional[str] = None,
+                         search: Optional[str] = None, auth_token: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    headers = _user_headers(auth_token)
+    if not headers:
         return None
-
+    params: Dict[str, str] = {
+        "select": "id,learner_id,question,subject,misconception,created_at",
+        "order": "created_at.desc",
+        "limit": str(int(limit)),
+    }
+    if subject and subject.lower() != "all":
+        params["subject"] = f"ilike.{_safe_term(subject)}"
+    term = _safe_term(search or "")
+    if term:
+        params["or"] = f"(question.ilike.*{term}*,misconception.ilike.*{term}*)"
     try:
-        url = f"{auth.supabase_url()}/rest/v1/tutor_sessions"
-        params: Dict[str, str] = {
-            "select": "id,learner_id,question,subject,misconception,created_at",
-            "order": "created_at.desc",
-            "limit": str(limit),
-        }
-        if learner_id and learner_id != "student_demo":
-            params["learner_id"] = f"eq.{learner_id}"
-        if subject and subject.lower() != "all":
-            params["subject"] = f"ilike.{subject}"
-        if search and search.strip():
-            params["or"] = f"(question.ilike.%{search.strip()}%,misconception.ilike.%{search.strip()}%)"
-
-        headers = _build_headers(auth_token)
-        res = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
-        if res.status_code == 200:
+        res = requests.get(_url("tutor_sessions"), params=params, headers=headers, timeout=_TIMEOUT)
+        if res.status_code == 200 and isinstance(res.json(), list):
             return res.json()
         log.warning("Supabase fetch_tutor_sessions HTTP %s: %s", res.status_code, res.text[:200])
-    except Exception as exc:
-        log.debug("Supabase fetch_tutor_sessions error (falling back): %s", exc)
+    except (requests.RequestException, ValueError) as exc:
+        log.info("Supabase fetch_tutor_sessions failed: %s", exc)
     return None
 
 
-def fetch_tutor_session_by_id(
-    session_id: str,
-    auth_token: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    """Retrieves a single session by ID from Supabase."""
-    if not is_configured():
+def fetch_tutor_session_by_id(session_id: str, auth_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    headers = _user_headers(auth_token)
+    if not headers or not _is_uuid(session_id):
         return None
-
     try:
-        url = f"{auth.supabase_url()}/rest/v1/tutor_sessions"
-        params = {"id": f"eq.{session_id}", "select": "*"}
-        headers = _build_headers(auth_token)
-        res = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
-        if res.status_code == 200:
-            rows = res.json()
-            if rows and isinstance(rows, list):
-                row = rows[0]
-                return {
-                    "id": row.get("id"),
-                    "learner_id": row.get("learner_id"),
-                    "question": row.get("question"),
-                    "subject": row.get("subject"),
-                    "misconception": row.get("misconception"),
-                    "result": row.get("result") or {},
-                    "created_at": row.get("created_at"),
-                }
-    except Exception as exc:
-        log.debug("Supabase fetch_tutor_session_by_id error: %s", exc)
+        res = requests.get(_url("tutor_sessions"), params={"id": f"eq.{session_id}", "select": "*"},
+                           headers=headers, timeout=_TIMEOUT)
+        rows = res.json() if res.status_code == 200 else None
+        if isinstance(rows, list) and rows:
+            row = rows[0]
+            return {
+                "id": row.get("id"), "learner_id": row.get("learner_id") or row.get("user_id"),
+                "question": row.get("question"), "subject": row.get("subject"),
+                "misconception": row.get("misconception"), "result": row.get("result") or {},
+                "created_at": row.get("created_at"),
+            }
+    except (requests.RequestException, ValueError) as exc:
+        log.info("Supabase fetch_tutor_session_by_id failed: %s", exc)
     return None
 
 
-def delete_tutor_session(
-    session_id: str,
-    learner_id: Optional[str] = None,
-    auth_token: Optional[str] = None,
-) -> bool:
-    """Deletes a session from Supabase tutor_sessions."""
-    if not is_configured():
+def delete_tutor_session(session_id: str, auth_token: Optional[str] = None) -> bool:
+    """Row Level Security limits the delete to the token owner's own row."""
+    headers = _user_headers(auth_token)
+    if not headers or not _is_uuid(session_id):
         return False
-
     try:
-        url = f"{auth.supabase_url()}/rest/v1/tutor_sessions"
-        params = {"id": f"eq.{session_id}"}
-        if learner_id and learner_id != "student_demo":
-            params["learner_id"] = f"eq.{learner_id}"
-        headers = _build_headers(auth_token)
-        res = requests.delete(url, params=params, headers=headers, timeout=_TIMEOUT)
-        return res.status_code in (200, 204)
-    except Exception as exc:
-        log.debug("Supabase delete_tutor_session error: %s", exc)
+        res = requests.delete(_url("tutor_sessions"), params={"id": f"eq.{session_id}"}, headers=headers, timeout=_TIMEOUT)
+        return res.status_code == 200 and bool(res.json())
+    except (requests.RequestException, ValueError) as exc:
+        log.info("Supabase delete_tutor_session failed: %s", exc)
         return False
 
 
-# ==============================================================================
-# 2. BAYESIAN KNOWLEDGE TRACING (BKT) STATES
-# ==============================================================================
+# ------------------------------------------------------------------------------ server-authoritative writes
 
-def sync_bkt_state(
-    learner_id: str,
-    misc_id: str,
-    p_mastery: float,
-    last_updated: Optional[str] = None,
-    auth_token: Optional[str] = None,
-) -> bool:
-    """Upserts incremental BKT knowledge state into Supabase bkt_states."""
-    if not is_configured() or not learner_id or not misc_id:
-        return False
+def _server_upsert(table: str, payload: Dict[str, Any], on_conflict: Optional[str] = None) -> bool:
+    headers = _service_headers()
+    if not headers or not _is_uuid(payload.get("user_id")):
+        return False  # anonymous development learners and unconfigured servers stay local
+    try:
+        params = {"on_conflict": on_conflict} if on_conflict else None
+        res = requests.post(_url(table), json=payload, params=params, headers=headers, timeout=_TIMEOUT)
+        if res.status_code in (200, 201, 204):
+            return True
+        log.warning("Supabase %s write HTTP %s: %s", table, res.status_code, res.text[:200])
+    except requests.RequestException as exc:
+        log.info("Supabase %s write failed (kept locally): %s", table, exc)
+    return False
 
-    payload = {
-        "learner_id": str(learner_id),
-        "misc_id": str(misc_id),
-        "p_mastery": float(p_mastery),
-    }
+
+def sync_bkt_state(learner_id: str, misc_id: str, p_mastery: float, last_updated: Optional[str] = None,
+                   auth_token: Optional[str] = None) -> bool:
+    payload = {"learner_id": str(learner_id), "user_id": str(learner_id), "misc_id": misc_id,
+               "p_mastery": float(p_mastery)}
     if last_updated:
         payload["last_updated"] = last_updated
-
-    try:
-        url = f"{auth.supabase_url()}/rest/v1/bkt_states"
-        headers = _build_headers(auth_token, prefer_merge=True)
-        res = requests.post(url, json=payload, headers=headers, timeout=_TIMEOUT)
-        return res.status_code in (200, 201)
-    except Exception as exc:
-        log.debug("Supabase sync_bkt_state error: %s", exc)
-        return False
+    return _server_upsert("bkt_states", payload, on_conflict="learner_id,misc_id")
 
 
-def fetch_bkt_masteries(
-    learner_id: str,
-    auth_token: Optional[str] = None,
-) -> Optional[Dict[str, float]]:
-    """Fetches latent BKT concept masteries for learner from Supabase."""
-    if not is_configured() or not learner_id:
-        return None
-
-    try:
-        url = f"{auth.supabase_url()}/rest/v1/bkt_states"
-        params = {"learner_id": f"eq.{learner_id}", "select": "misc_id,p_mastery"}
-        headers = _build_headers(auth_token)
-        res = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
-        if res.status_code == 200:
-            rows = res.json()
-            if isinstance(rows, list):
-                return {r["misc_id"]: float(r["p_mastery"]) for r in rows if "misc_id" in r and "p_mastery" in r}
-    except Exception as exc:
-        log.debug("Supabase fetch_bkt_masteries error: %s", exc)
-    return None
-
-
-# ==============================================================================
-# 3. PRACTICE ATTEMPTS
-# ==============================================================================
-
-def sync_practice_attempt(
-    attempt_data: Dict[str, Any],
-    auth_token: Optional[str] = None,
-) -> bool:
-    """Logs practice attempt in Supabase practice_attempts."""
-    if not is_configured():
-        return False
-
-    payload = {
-        "learner_id": str(attempt_data.get("learner_id", "student_demo")),
-        "practice_id": str(attempt_data.get("practice_id", "prac_01")),
-        "subject": str(attempt_data.get("subject", "Mathematics")),
+def sync_practice_attempt(attempt_data: Dict[str, Any], auth_token: Optional[str] = None) -> bool:
+    learner = str(attempt_data.get("learner_id") or "")
+    payload: Dict[str, Any] = {
+        "learner_id": learner, "user_id": learner,
+        "practice_id": str(attempt_data.get("practice_id") or "")[:200],
+        "subject": str(attempt_data.get("subject") or "Mathematics")[:100],
         "misconception": attempt_data.get("misconception"),
         "correct": bool(attempt_data.get("correct")),
-        "answer": str(attempt_data.get("answer", ""))[:4000],
+        "answer": str(attempt_data.get("answer") or "")[:4000],
     }
-    if attempt_data.get("session_id"):
-        payload["session_id"] = attempt_data["session_id"]
-
-    try:
-        url = f"{auth.supabase_url()}/rest/v1/practice_attempts"
-        headers = _build_headers(auth_token)
-        res = requests.post(url, json=payload, headers=headers, timeout=_TIMEOUT)
-        return res.status_code in (200, 201)
-    except Exception as exc:
-        log.debug("Supabase sync_practice_attempt error: %s", exc)
-        return False
+    if attempt_data.get("set_id"):
+        payload["set_id"] = str(attempt_data["set_id"])[:100]
+    if _is_uuid(attempt_data.get("session_id")):
+        payload["session_id"] = str(attempt_data["session_id"])
+    return _server_upsert("practice_attempts", payload)
 
 
-def fetch_practice_progress(
-    learner_id: str,
-    auth_token: Optional[str] = None,
-) -> Optional[List[Dict[str, Any]]]:
-    """Fetches raw practice attempts for aggregation from Supabase."""
-    if not is_configured():
+# ------------------------------------------------------------------------------ reads with the learner's token
+
+def fetch_bkt_masteries(learner_id: str, auth_token: Optional[str] = None) -> Optional[Dict[str, float]]:
+    headers = _user_headers(auth_token)
+    if not headers:
         return None
-
     try:
-        url = f"{auth.supabase_url()}/rest/v1/practice_attempts"
-        params = {
-            "select": "subject,misconception,correct",
-            "learner_id": f"eq.{learner_id}",
-        }
-        headers = _build_headers(auth_token)
-        res = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
-        if res.status_code == 200:
+        res = requests.get(_url("bkt_states"), params={"select": "misc_id,p_mastery", "learner_id": f"eq.{learner_id}"},
+                           headers=headers, timeout=_TIMEOUT)
+        rows = res.json() if res.status_code == 200 else None
+        if isinstance(rows, list) and rows:
+            return {r["misc_id"]: float(r["p_mastery"]) for r in rows if r.get("misc_id") is not None}
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        log.info("Supabase fetch_bkt_masteries failed: %s", exc)
+    return None
+
+
+def fetch_practice_progress(learner_id: str, auth_token: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    headers = _user_headers(auth_token)
+    if not headers:
+        return None
+    try:
+        res = requests.get(_url("practice_attempts"),
+                           params={"select": "subject,misconception,correct", "learner_id": f"eq.{learner_id}"},
+                           headers=headers, timeout=_TIMEOUT)
+        if res.status_code == 200 and isinstance(res.json(), list):
             return res.json()
-    except Exception as exc:
-        log.debug("Supabase fetch_practice_progress error: %s", exc)
+    except (requests.RequestException, ValueError) as exc:
+        log.info("Supabase fetch_practice_progress failed: %s", exc)
     return None
 
 
-# ==============================================================================
-# 4. LEARNER NOTIFICATIONS
-# ==============================================================================
-
-def fetch_learner_notifications(
-    learner_id: str,
-    auth_token: Optional[str] = None,
-) -> Optional[List[Dict[str, Any]]]:
-    """Fetches learner notifications from Supabase."""
-    if not is_configured():
+def fetch_learner_notifications(learner_id: str, auth_token: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    headers = _user_headers(auth_token)
+    if not headers:
         return None
-
     try:
-        url = f"{auth.supabase_url()}/rest/v1/learner_notifications"
-        params = {
-            "learner_id": f"eq.{learner_id}",
-            "order": "created_at.desc",
+        res = requests.get(_url("learner_notifications"), params={
+            "learner_id": f"eq.{learner_id}", "order": "created_at.desc", "limit": "20",
             "select": "id,title,message,icon,category,read_status,created_at",
-        }
-        headers = _build_headers(auth_token)
-        res = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
-        if res.status_code == 200:
-            rows = res.json()
-            if isinstance(rows, list):
-                return [
-                    {
-                        "id": r.get("id"),
-                        "title": r.get("title"),
-                        "message": r.get("message"),
-                        "icon": r.get("icon") or "sparkles",
-                        "category": r.get("category") or "general",
-                        "read": bool(r.get("read_status")),
-                        "created_at": r.get("created_at"),
-                    }
-                    for r in rows
-                ]
-    except Exception as exc:
-        log.debug("Supabase fetch_learner_notifications error: %s", exc)
+        }, headers=headers, timeout=_TIMEOUT)
+        rows = res.json() if res.status_code == 200 else None
+        if isinstance(rows, list) and rows:
+            return [{"id": r.get("id"), "title": r.get("title"), "message": r.get("message"),
+                     "icon": r.get("icon") or "sparkles", "category": r.get("category") or "general",
+                     "read": bool(r.get("read_status")), "created_at": r.get("created_at")} for r in rows]
+    except (requests.RequestException, ValueError) as exc:
+        log.info("Supabase fetch_learner_notifications failed: %s", exc)
     return None
 
 
-def mark_notification_read(
-    notif_id: str,
-    learner_id: Optional[str] = None,
-    auth_token: Optional[str] = None,
-) -> bool:
-    """Marks one or all notifications as read in Supabase."""
-    if not is_configured():
+def mark_notification_read(notif_id: str, learner_id: Optional[str] = None, auth_token: Optional[str] = None) -> bool:
+    """Learners may flip read_status on their own notifications (RLS: update own, read_status only)."""
+    headers = _user_headers(auth_token)
+    if not headers or not learner_id:
         return False
-
+    params: Dict[str, str] = {"learner_id": f"eq.{learner_id}"}
+    if notif_id and notif_id != "all":
+        params["id"] = f"eq.{notif_id}"
     try:
-        url = f"{auth.supabase_url()}/rest/v1/learner_notifications"
-        params: Dict[str, str] = {}
-        if notif_id and notif_id != "all":
-            params["id"] = f"eq.{notif_id}"
-        if learner_id and learner_id != "student_demo":
-            params["learner_id"] = f"eq.{learner_id}"
-
-        headers = _build_headers(auth_token)
-        res = requests.patch(url, json={"read_status": True}, params=params, headers=headers, timeout=_TIMEOUT)
+        res = requests.patch(_url("learner_notifications"), json={"read_status": True}, params=params,
+                             headers=headers, timeout=_TIMEOUT)
         return res.status_code in (200, 204)
-    except Exception as exc:
-        log.debug("Supabase mark_notification_read error: %s", exc)
+    except requests.RequestException as exc:
+        log.info("Supabase mark_notification_read failed: %s", exc)
         return False

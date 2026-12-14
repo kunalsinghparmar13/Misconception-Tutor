@@ -13,16 +13,15 @@ import csv
 import io
 import json
 import os
-import re
 import uuid
 import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from flask import Flask, Response, g, jsonify, request, send_from_directory, stream_with_context
+from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session, stream_with_context
 
-from backend import auth, backend_code, gamification, training_store, indic_tutor
-from backend.llm_engine import llm_engine
+from backend import answer_keys, auth, explain_back, backend_code, gamification, practice_lab, training_store, indic_tutor
+from backend.llm_engine import llm_engine, llm_only
 from backend.security.guard import prompt_guard
 from backend.security.sanitizer import (
     sanitize_input_text,
@@ -42,7 +41,13 @@ if str(ROOT / "LLM") not in __import__("sys").path:  # the 4-agent package lives
 UI_DIR = ROOT / "UI and UX"
 DATA_DIR = ROOT / "data"
 
+auth.check_deployment_config()
+
 app = Flask(__name__)
+# Signs the anonymous-learner cookie used only when AUTH_REQUIRED=0 (offline development).
+app.secret_key = os.getenv("SECRET_KEY") or os.urandom(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=os.getenv("APP_ENV", "").lower() == "production")
 
 # Register ECC Enterprise Security Suite (Security Headers & Rate Limiting)
 register_security_middleware(app)
@@ -56,20 +61,32 @@ register_humex(app)
 backend_code.init_db()
 
 
+_LONG_CACHE_PREFIXES = ("/vendor/",)  # file names carry the version, so they never change in place
+_LONG_CACHE_SUFFIXES = (".glb", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".woff2")
+
+
 @app.after_request
-def add_no_cache_headers(response):
-    """Enforce fresh asset downloads for responsive UI changes."""
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
+def add_cache_headers(response):
+    """API answers are never cached. Pages, scripts and styles are revalidated on every load (a cheap 304 when
+    unchanged, so updates show at once). Images and 3D models, which rarely change, are cached for a day."""
+    path = request.path
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    elif path.lower().endswith(_LONG_CACHE_SUFFIXES) or path.startswith(_LONG_CACHE_PREFIXES):
+        response.headers["Cache-Control"] = "public, max-age=86400"
+    else:
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
 @app.before_request
 def require_sign_in():
-    """Tutor routes run only for a signed-in Supabase user (see backend/auth.py)."""
+    """Every learner API route runs only for a signed-in Supabase user (see backend/auth.py)."""
     g.user = None
-    if request.method == "OPTIONS" or not auth.is_protected(request.path) or not auth.auth_required():
+    if request.method == "OPTIONS" or not auth.is_protected(request.path):
+        return None
+    if not auth.auth_required():
+        g.user = {"id": _anonymous_learner_id(), "anonymous": True}
         return None
     token = auth.bearer_token(request.headers.get("Authorization"))
     user = auth.verify_token(token) if token else None
@@ -77,6 +94,31 @@ def require_sign_in():
         return jsonify({"error": "Please sign in to use the tutor.", "status": "unauthenticated"}), 401
     g.user = user
     return None
+
+
+def _anonymous_learner_id() -> str:
+    """Offline development only: one learner per browser, kept in a signed cookie the browser can't forge."""
+    learner = session.get("anon_learner_id")
+    if not learner:
+        learner = f"anon_{uuid.uuid4().hex[:16]}"
+        session["anon_learner_id"] = learner
+        session.permanent = True
+    return learner
+
+
+def _current_learner_id() -> str:
+    """The learner this request acts for: the verified user. Ids sent by the browser are ignored."""
+    user = getattr(g, "user", None)
+    if not user or not user.get("id"):
+        abort(401)
+    return sanitize_learner_id(str(user["id"]))
+
+
+def _current_auth_token() -> Optional[str]:
+    """The learner's own access token (for Supabase calls under Row Level Security), if signed in."""
+    if (getattr(g, "user", None) or {}).get("anonymous"):
+        return None
+    return auth.bearer_token(request.headers.get("Authorization"))
 
 
 # ==============================================================================
@@ -93,6 +135,17 @@ def index():
 @app.get("/<any('code.html','code.css','code.js','workspace-switch.js','workspace-switch.css','bubu.glb','bubu-portrait.png','party-m.glb','party-m-portrait.png','pixel-hand.png'):asset>")
 def workspace_asset(asset):
     return send_from_directory(UI_DIR, asset)
+
+
+# Third-party libraries, self-hosted so the page loads no scripts from other hosts. Each file is pinned:
+# the pages load it with an integrity hash, and tests/test_vendor_scripts.py checks the hash matches.
+VENDOR_FILES = ("supabase-js-2.118.0.umd.js", "model-viewer-4.0.0.min.js", "three-0.170.0.module.min.js",
+                "gsap-3.12.5.min.js", "ScrollTrigger-3.12.5.min.js")
+
+
+@app.get("/vendor/<any(" + ",".join(repr(f) for f in VENDOR_FILES) + "):name>")
+def vendor_script(name):
+    return send_from_directory(UI_DIR / "vendor", name, mimetype="text/javascript")
 
 
 @app.get("/login")
@@ -120,7 +173,8 @@ def auth_script():
 @app.get("/config.js")
 def public_config():
     """Supabase project URL and publishable key for the browser (both are public values)."""
-    body = "window.SUPABASE_CONFIG = " + json.dumps(auth.public_config()) + ";\n"
+    config = {**auth.public_config(), "authRequired": auth.auth_required()}
+    body = "window.SUPABASE_CONFIG = " + json.dumps(config) + ";\n"
     return Response(body, mimetype="application/javascript")
 
 
@@ -178,21 +232,21 @@ def ready():
 def backend_status():
     llm_stat = llm_engine.status()
     # When running locally in hybrid / diagnostic mode, the tutor engine is online and ready
-    llm_only = os.getenv("LLM_ONLY_MODEL", "0").strip().lower() in ("1", "true", "yes")
+    model_only = llm_only()
     model_state = llm_stat.get("modelState")
     if not model_state or model_state == "offline":
-        model_state = "ready" if (llm_stat.get("loaded") or not llm_only) else "offline"
+        model_state = "ready" if (llm_stat.get("loaded") or not model_only) else "offline"
 
     return jsonify({
         "status": "online",
-        "liveAiEnabled": bool(llm_stat["loaded"] or not llm_only),
+        "liveAiEnabled": bool(llm_stat["loaded"] or not model_only),
         "model": llm_stat["model"] if llm_stat.get("loaded") else "Sikora Cognitive Math Engine (Hybrid/Diagnostic)",
-        "llmLoaded": bool(llm_stat["loaded"] or not llm_only),
+        "llmLoaded": bool(llm_stat["loaded"] or not model_only),
         "llmError": llm_stat["error"],
         "mode": llm_stat.get("mode") or "Cognitive Socratic Engine (Hybrid/Diagnostic)",
         "remoteBackend": llm_stat.get("remoteBackend"),
         "agents": llm_stat.get("agents"),
-        "modelOnly": llm_only,
+        "modelOnly": model_only,
         "modelState": model_state,
         "trainingMode": "offline_kaggle",
         "trainingSamplesCollected": (
@@ -222,29 +276,30 @@ def get_base_problems():
 
 @app.get("/api/problems/next")
 def get_next_problem():
+    """Issues the next fraction problem, targeting the learner's weakest buggy rule (lowest BKT mastery).
+
+    The answer stays on the server; submit with /api/diagnose and the returned problem_id.
     """
-    Generates the next practice problem adaptively or by category.
-    If learner_id is provided, adaptively targets the student's weakest misconception (lowest BKT mastery).
-    """
-    learner_id = request.args.get("learner_id", "student_demo")
-    operation = request.args.get("operation", "fraction_add")
-    difficulty = int(request.args.get("difficulty", 1))
+    learner_id = _current_learner_id()
+    operation = "fraction_div" if request.args.get("operation") == "fraction_div" else "fraction_add"
+    difficulty = min(3, max(1, int(request.args.get("difficulty", 1))))
+    rules = backend_code.BUGS_ADD if operation == "fraction_add" else backend_code.BUGS_DIV
     target_misc = request.args.get("target_misc")
+    if target_misc not in rules:
+        masteries = backend_code.get_bkt_masteries(learner_id)
+        target_misc = min(rules, key=lambda b: masteries.get(b, backend_code.DEFAULT_BKT_PARAMS["p_init"]))
 
-    # Adaptive selection using Bayesian Knowledge Tracing
-    if not target_misc and learner_id:
-        masteries = backend_code.get_learner_mastery(learner_id)
-        candidate_bugs = list(backend_code.BUGS_ADD.keys()) if operation == "fraction_add" else list(backend_code.BUGS_DIV.keys())
-        
-        # Pick candidate with lowest mastery score
-        candidate_bugs.sort(key=lambda b: masteries.get(b, backend_code.DEFAULT_BKT_PARAMS["p_init"]))
-        target_misc = candidate_bugs[0]
-
-    target_misc = target_misc or ("M1_add_across" if operation == "fraction_add" else "M4_divide_multiply_across")
-    problem = backend_code.generate_problem(target_misc, difficulty=difficulty)
-
+    problem = backend_code.generate_targeted_problem(target_misc, difficulty=difficulty)
+    conn = backend_code.get_connection()
+    with conn:
+        problem_id = answer_keys.issue(conn, learner_id, "fraction", {
+            "operation": problem["operation"], "a": problem["a"], "b": problem["b"], "c": problem["c"],
+            "d": problem["d"], "correct": problem["correct_answer"], "target": target_misc,
+        })
+    conn.close()
     return jsonify({
-        "problem": problem,
+        "problem": {"id": problem_id, "text": problem["text"], "operation": problem["operation"],
+                    "difficulty": problem["difficulty"]},
         "adaptive_target": target_misc,
         "difficulty": difficulty,
     })
@@ -256,148 +311,87 @@ def get_next_problem():
 
 @app.post("/api/diagnose")
 def diagnose_answer():
-    """
-    Diagnoses student answer using exact arithmetic and Brown & Burton (1978) buggy rules:
-    1. Evaluates correctness with exact rational fractions.
-    2. If incorrect, checks M1-M5 buggy rules to find the exact mental bug.
-    3. Generates step-by-step cognitive replay ('Why we think this').
-    4. Generates collision-free follow-up problem targeting that bug.
-    5. Updates BKT Bayesian Knowledge Tracing.
-    6. Logs the interaction into the LLM continuous training dataset.
+    """Grades an answer to a problem from /api/problems/next and names the buggy rule behind a wrong one.
+
+    The correct answer and the operands come from the server's answer key, never from the request.
     """
     data = request.get_json(silent=True) or {}
-    raw_answer = str(data.get("answer", "")).strip()
-    user_answer = sanitize_math_answer(raw_answer)
-    learner_id = sanitize_input_text(str(data.get("learner_id", "student_demo")), max_length=64) or "student_demo"
-    session_id = sanitize_input_text(str(data.get("session_id", "sess_01")), max_length=64) or "sess_01"
-    correct_answer = sanitize_math_answer(str(data.get("correct_answer", "")).strip())
-    target_misc = sanitize_input_text(str(data.get("target_misc", "M1_add_across")), max_length=64)
-    problem_text = sanitize_input_text(str(data.get("problem_text", "")), max_length=128)
-    operation = sanitize_input_text(str(data.get("operation", "fraction_add")), max_length=64)
-
-    a = int(data.get("a", 1))
-    b = int(data.get("b", 4))
-    c = int(data.get("c", 1))
-    d = int(data.get("d", 6))
-
+    learner_id = _current_learner_id()
+    user_answer = sanitize_math_answer(str(data.get("answer", "")).strip())
+    problem_id = sanitize_input_text(str(data.get("problem_id", "")), max_length=80)
     if not user_answer:
         return jsonify({"error": "Answer cannot be empty."}), 400
 
-    # ECC Memory Lifecycle: pre-observe intent & interaction
-    memory_lifecycle.pre_observe(learner_id, user_answer)
-
-    # 1. Exact arithmetic evaluation
+    conn = backend_code.get_connection()
+    key = answer_keys.fetch(conn, problem_id, learner_id, kind="fraction") if problem_id else None
+    if not key:
+        conn.close()
+        return jsonify({"error": "This problem has expired. Ask for a new one."}), 404
+    a, b, c, d, operation = key["a"], key["b"], key["c"], key["d"], key["operation"]
+    correct_answer, target_misc = key["correct"], key["target"]
     is_correct, student_frac = backend_code.check_answer(user_answer, correct_answer)
+    with conn:
+        first_solve = answer_keys.record_attempt(conn, problem_id, is_correct)
+        already_counted = key["solved"]
+    conn.close()
 
-    # 2. Buggy rule matching
-    detected_misc: Optional[str] = None
-    confidence = 1.0 if is_correct else 0.50
-
-    if not is_correct and student_frac is not None:
-        bug_rules = backend_code.BUGS_ADD if operation == "fraction_add" else backend_code.BUGS_DIV
-        for bug_id, bug_fn in bug_rules.items():
-            try:
-                top, bot = bug_fn(a, b, c, d)
-                if bot != 0 and backend_code.Fraction(top, bot) == student_frac:
-                    detected_misc = bug_id
-                    confidence = 0.95
-                    break
-            except Exception:
-                continue
-
-        if not detected_misc:
-            detected_misc = "unknown_misconception"
-            confidence = 0.40
-
-    # 3. Log attempt to SQLite & update BKT
-    backend_code.log_attempt_db(
-        learner_id=learner_id,
-        session_id=session_id,
-        problem_id=problem_text,
-        target_misc=target_misc,
-        answer=user_answer,
-        correct=int(is_correct),
-        predicted_misc=detected_misc if not is_correct else None,
-        confidence=confidence,
-    )
-
-    # Fetch updated BKT masteries
-    masteries = backend_code.get_learner_mastery(learner_id)
-
-    # 4. Pedagogical explanation & Cognitive Replay
-    replay = ""
-    explanation_meta = None
-    follow_up_problem = None
-
-    if not is_correct:
-        if detected_misc and detected_misc in backend_code.ALL_BUGS:
-            replay = backend_code.generate_replay(detected_misc, a, b, c, d)
-            explanation_meta = backend_code.EXPLANATIONS.get(detected_misc)
-            # Generate collision-free targeted follow-up problem
-            follow_up_problem = backend_code.generate_targeted_problem(detected_misc, difficulty=1)
-        else:
-            replay = f"Your answer '{user_answer}' does not match the expected result '{correct_answer}'. Let's check the denominators."
-            explanation_meta = {
-                "title": "Unidentified Step Slip",
-                "why_it_fails": "The arithmetic diverged before reaching a common denominator.",
-                "simple_example": "Check if both slice sizes match before adding or subtracting.",
-                "fix_hint": "Find the least common multiple of denominators first.",
-            }
-            follow_up_problem = backend_code.generate_targeted_problem(target_misc, difficulty=1)
-
-    # 5. Continuous Learning: Log sample into LLM training dataset
-    instruction_text = (
-        f"Diagnose the student's answer '{user_answer}' to '{problem_text}'."
-        if not is_correct
-        else f"Verify student's correct answer '{user_answer}' to '{problem_text}'."
-    )
-    socratic_output = (
-        f"Result: Correct! The student successfully evaluated {problem_text} = {correct_answer}."
-        if is_correct
-        else f"Misconception: {detected_misc}. Replay: {replay} Fix: {explanation_meta.get('fix_hint') if explanation_meta else ''}"
-    )
+    detected_misc = None if is_correct else backend_code.match_bug(operation, a, b, c, d, student_frac)
+    confidence = 1.0 if is_correct else (0.95 if detected_misc else 0.4)
+    if not already_counted:  # evidence counts until the problem is solved; replays after that don't move mastery
+        backend_code.log_attempt_db(
+            learner_id=learner_id, session_id=f"diag_{problem_id}", problem_id=problem_id,
+            target_misc=detected_misc or target_misc, answer=user_answer, correct=int(is_correct),
+            predicted_misc=None if is_correct else (detected_misc or "unknown_misconception"), confidence=confidence,
+        )
+    xp = None
+    if first_solve:
+        xp = _award(learner_id, "practice_correct", f"diagnose:{problem_id}", True)
 
     sample_id = llm_engine.log_training_sample(
         subject="Mathematics",
-        instruction=instruction_text,
-        user_input=f"Problem: {problem_text}\nStudent Answer: {user_answer}\nCorrect Answer: {correct_answer}",
-        model_output=socratic_output,
-        learner_id=learner_id,
-        misconception=detected_misc,
-        feedback="auto_verified",
-        metadata={
-            "operation": operation,
-            "correct": is_correct,
-            "confidence": confidence,
-            "problem_id": problem_text,
-        },
+        instruction=f"Diagnose the student's answer '{user_answer}' to '{key_text(key)}'.",
+        user_input=f"Problem: {key_text(key)}\nStudent Answer: {user_answer}\nCorrect Answer: {correct_answer}",
+        model_output=("Result: correct." if is_correct else
+                      f"Misconception: {detected_misc or 'unknown'}. {backend_code.EXPLANATIONS.get(detected_misc or '', {}).get('fix_hint', '')}"),
+        learner_id=learner_id, misconception=detected_misc, feedback="auto_verified",
+        metadata={"operation": operation, "correct": is_correct, "confidence": confidence, "problem_id": problem_id},
     )
-
-    # ECC Memory Lifecycle: post-observe update
-    memory_lifecycle.post_observe(
-        learner_id=learner_id,
-        session_id=session_id,
-        target_misc=detected_misc,
-        is_correct=is_correct,
-        response_length=len(replay),
-    )
+    replay, explanation_meta, follow_up = "", None, None
+    if not is_correct:
+        if detected_misc:
+            replay = backend_code.generate_replay(detected_misc, a, b, c, d)
+            explanation_meta = backend_code.EXPLANATIONS.get(detected_misc)
+        else:
+            replay = "Your answer doesn't match a pattern we know. Check that the pieces are the same size before combining."
+        follow_up = backend_code.generate_targeted_problem(detected_misc or target_misc, difficulty=1)
+        follow_up = gamification.public_problem(follow_up)
 
     return jsonify({
         "correct": is_correct,
         "detected_misc": detected_misc,
         "explanation": explanation_meta,
         "cognitive_replay": replay,
-        "correct_answer": correct_answer,
+        "correct_answer": correct_answer if (is_correct or key["attempts"] >= 1) else None,
         "student_parsed": backend_code.format_fraction(student_frac) if student_frac else user_answer,
-        "masteries": masteries,
-        "follow_up_problem": follow_up_problem,
-        "practice_set": generate_practice_set(
-            "Mathematics",
-            detected_misc or target_misc,
-            count=6,
-        ),
+        "masteries": backend_code.get_bkt_masteries(learner_id),
+        "follow_up_problem": follow_up,
+        "xp": xp,
         "training_sample_id": sample_id,
     })
+
+
+def key_text(key: Dict[str, Any]) -> str:
+    symbol = "+" if key["operation"] == "fraction_add" else "÷"
+    return f"{key['a']}/{key['b']} {symbol} {key['c']}/{key['d']}"
+
+
+def _award(learner_id: str, action: str, key: str, correct: Optional[bool] = None) -> Dict[str, Any]:
+    conn = backend_code.get_connection()
+    with conn:
+        result = gamification.award_xp(conn, learner_id, action, is_correct=correct, idempotency_key=key)
+        gamification.record_active_day(conn, learner_id)
+    conn.close()
+    return result
 
 
 # ==============================================================================
@@ -407,7 +401,7 @@ def diagnose_answer():
 @app.get("/api/learner/profile")
 def get_learner_profile():
     """Returns student's latent concept mastery (BKT) and bug rate curves."""
-    learner_id = request.args.get("learner_id", "student_demo")
+    learner_id = _current_learner_id()
     masteries = backend_code.get_learner_mastery(learner_id)
     bug_rates = backend_code.compute_bug_rates(learner_id)
     beliefs = backend_code.compute_belief_scores(learner_id)
@@ -430,7 +424,7 @@ def get_learner_profile():
 @app.get("/api/practice/progress")
 def get_practice_progress():
     """Returns longitudinal accuracy evidence for targeted practice."""
-    learner_id = sanitize_input_text(request.args.get("learner_id", "student_demo"), max_length=64) or "student_demo"
+    learner_id = _current_learner_id()
     return jsonify({
         "learner_id": learner_id,
         **backend_code.get_practice_progress(learner_id),
@@ -439,32 +433,13 @@ def get_practice_progress():
 
 @app.get("/api/teacher/analytics")
 def get_teacher_analytics():
-    """Aggregates cohort data for teacher dashboard and heatmap visualization."""
+    """Cohort heatmap for teachers (admin token required: it covers every learner). Real data only."""
     heatmap = backend_code.get_teacher_heatmap_data()
-    # If empty, simulate a small demo cohort so UI is immediately rich for presentations
-    if not heatmap:
-        backend_code.simulate_learning_cohort(num_students=4, num_sessions=2, problems_per_session=2)
-        heatmap = backend_code.get_teacher_heatmap_data()
 
     return jsonify({
         "cohort_records": len(heatmap),
         "heatmap": heatmap,
     })
-
-
-def _current_learner_id() -> str:
-    token = auth.bearer_token(request.headers.get("Authorization"))
-    if token:
-        user = auth.verify_token(token)
-        if user and user.get("id"):
-            return sanitize_learner_id(str(user["id"]))
-    raw_id = request.args.get("learner_id") or (request.json.get("learner_id") if request.is_json else None)
-    return sanitize_learner_id(raw_id)
-
-
-def _current_auth_token() -> Optional[str]:
-    """Extracts raw JWT Bearer token if present to scope Supabase RLS operations."""
-    return auth.bearer_token(request.headers.get("Authorization"))
 
 
 # ==============================================================================
@@ -489,47 +464,42 @@ def list_learner_sessions():
 
 @app.post("/api/learner/sessions")
 def create_learner_session():
-    """Saves a study session to persistent Supabase cloud & local library."""
+    """Saves (or updates, by id) one of the learner's own study sessions."""
     data = request.get_json(silent=True) or {}
-    learner_id = data.get("learner_id") or _current_learner_id()
-    token = _current_auth_token()
+    learner_id = _current_learner_id()
     question = sanitize_input_text(str(data.get("question", "")).strip())
-    subject = str(data.get("subject", "Mathematics")).strip()
-    misconception = data.get("misconception")
-    result = data.get("result", {})
-    session_id = data.get("id")
-
     if not question:
         return jsonify({"error": "Question is required"}), 400
-
+    result = data.get("result")
     saved_id = backend_code.save_tutor_session(
         learner_id=learner_id,
         question=question,
-        subject=subject,
-        misconception=misconception,
-        result=result,
-        session_id=session_id,
-        auth_token=token,
+        subject=sanitize_input_text(str(data.get("subject", "Mathematics")), max_length=64) or "Mathematics",
+        misconception=sanitize_input_text(str(data["misconception"]), max_length=200) if data.get("misconception") else None,
+        result=result if isinstance(result, (dict, list)) else {},
+        session_id=str(data.get("id") or "") or None,
+        auth_token=_current_auth_token(),
     )
     return jsonify({"success": True, "id": saved_id}), 201
 
 
 @app.get("/api/learner/sessions/<session_id>")
 def get_learner_session(session_id: str):
-    """Retrieves full session details including the 4-agent explanation and practice round."""
-    token = _current_auth_token()
-    session = backend_code.get_tutor_session_by_id(session_id, auth_token=token)
-    if not session:
+    """One of the learner's own sessions in full. Someone else's id gets the same 404 as a missing one."""
+    session_row = backend_code.get_tutor_session_by_id(
+        sanitize_input_text(session_id, max_length=80), learner_id=_current_learner_id(), auth_token=_current_auth_token())
+    if not session_row:
         return jsonify({"error": "Session not found"}), 404
-    return jsonify(session)
+    return jsonify(session_row)
 
 
 @app.delete("/api/learner/sessions/<session_id>")
 def remove_learner_session(session_id: str):
-    """Deletes a study session from library and Supabase."""
-    learner_id = _current_learner_id()
-    token = _current_auth_token()
-    backend_code.delete_tutor_session(session_id, learner_id=learner_id, auth_token=token)
+    """Deletes one of the learner's own sessions."""
+    deleted = backend_code.delete_tutor_session(
+        sanitize_input_text(session_id, max_length=80), learner_id=_current_learner_id(), auth_token=_current_auth_token())
+    if not deleted:
+        return jsonify({"error": "Session not found"}), 404
     return jsonify({"success": True})
 
 
@@ -561,11 +531,10 @@ def get_learner_notifications_route():
 def mark_notifications_route():
     """Marks notifications as read in Supabase and local cache."""
     data = request.get_json(silent=True) or {}
-    notif_id = data.get("id", "all")
-    learner_id = _current_learner_id()
-    token = _current_auth_token()
-    backend_code.mark_notification_as_read(notif_id, learner_id=learner_id, auth_token=token)
-    return jsonify({"success": True})
+    notif_id = sanitize_input_text(str(data.get("id", "all")), max_length=80) or "all"
+    changed = backend_code.mark_notification_as_read(notif_id, learner_id=_current_learner_id(),
+                                                     auth_token=_current_auth_token())
+    return jsonify({"success": True, "updated": changed})
 
 
 @app.get("/api/indic/languages")
@@ -624,39 +593,48 @@ def get_daily_challenge_route():
 
 @app.post("/api/daily-challenge/submit")
 def submit_daily_challenge_route():
-    """Grades today's daily challenge, awards streak credit & +30 XP."""
+    """Grades today's challenge against the stored problem. One submission per day; XP only when correct."""
     learner_id = _current_learner_id()
     data = request.get_json(silent=True) or {}
-    raw_answer = str(data.get("answer", "")).strip()
-    expected_answer = str(data.get("expected_answer", "")).strip()
-    target_misc = str(data.get("target_misc", "M1_add_across")).strip()
-
-    if not raw_answer:
+    user_answer = sanitize_math_answer(str(data.get("answer", "")).strip())
+    if not user_answer:
         return jsonify({"error": "Answer is required."}), 400
 
-    user_answer = sanitize_math_answer(raw_answer)
-    correct, _ = backend_code.check_answer(user_answer, expected_answer) if expected_answer else (True, None)
-
     conn = backend_code.get_connection()
-    conn.row_factory = backend_code.sqlite3.Row
-    result = gamification.complete_daily_challenge(conn, learner_id, correct=correct)
-    conn.commit()
+    with conn:
+        gamification.get_or_create_daily_challenge(
+            conn, learner_id, generate_problem_fn=backend_code.generate_targeted_problem,
+            get_masteries_fn=backend_code.get_bkt_masteries, all_bugs=backend_code.ALL_BUGS)
+        stored = gamification.todays_challenge_key(conn, learner_id)
+    if not stored or not stored["problem"]:
+        conn.close()
+        return jsonify({"error": "There is no challenge today. Try again later."}), 404
+    if stored["completed"]:
+        conn.close()
+        return jsonify({"error": "You've already answered today's challenge.", "already_completed": True}), 409
+
+    problem = stored["problem"]
+    correct, parsed = backend_code.check_answer(user_answer, problem["correct_answer"])
+    with conn:
+        result = gamification.complete_daily_challenge(conn, learner_id, correct=correct)
     conn.close()
+    if result.get("already_completed"):
+        return jsonify({"error": "You've already answered today's challenge.", "already_completed": True}), 409
 
+    detected = None if correct else backend_code.match_bug(
+        problem["operation"], problem["a"], problem["b"], problem["c"], problem["d"], parsed)
     backend_code.log_attempt_db(
-        learner_id=learner_id,
-        session_id="daily_challenge",
+        learner_id=learner_id, session_id="daily_challenge",
         problem_id=f"daily_{gamification.date.today().isoformat()}",
-        target_misc=target_misc,
-        answer=user_answer,
-        correct=int(correct),
-        predicted_misc=None if correct else target_misc,
-        confidence=1.0 if correct else 0.85,
+        target_misc=detected or stored["target_misc"], answer=user_answer, correct=int(correct),
+        predicted_misc=None if correct else (detected or "unknown_misconception"),
+        confidence=1.0 if correct else (0.95 if detected else 0.4),
     )
-
     return jsonify({
         "correct": correct,
-        "expected_answer": expected_answer,
+        "expected_answer": problem["correct_answer"],
+        "detected_misc": detected,
+        "explanation": backend_code.EXPLANATIONS.get(detected) if detected else None,
         **result,
     })
 
@@ -676,14 +654,11 @@ def submit_explain_back_route():
     if not misconception:
         misconception = "Concept Understanding"
 
-    eval_result = gamification.evaluate_explanation(
-        misconception=misconception,
-        learner_explanation=explanation,
-        subject=subject,
-    )
+    language = indic_tutor.INDIC_LANGUAGES.get(
+        sanitize_input_text(str(data.get("language", "en")), max_length=16).lower(), {}).get("name", "English")
+    eval_result = explain_back.grade(misconception, explanation, subject=subject, language=language)
 
     conn = backend_code.get_connection()
-    conn.row_factory = backend_code.sqlite3.Row
     saved = gamification.save_explain_back(
         conn=conn,
         learner_id=learner_id,
@@ -759,205 +734,73 @@ def upload_context_file():
     })
 
 
-PRACTICE_CATALOG = [
-    {
-        "id": "math_quadratic",
-        "title": "Quadratic Factorization & Sign Errors",
-        "subject": "Mathematics",
-        "description": "Master sign consistency in factoring trinomials like ax² + bx + c.",
-        "difficulty": "Intermediate",
-    },
-    {
-        "id": "math_fractions",
-        "title": "Fraction Addition & Common Denominators",
-        "subject": "Mathematics",
-        "description": "Overcome denominator addition slips and unscaled numerators.",
-        "difficulty": "Beginner",
-    },
-    {
-        "id": "math_calculus",
-        "title": "Integration by Parts & Minus Distribution",
-        "subject": "Mathematics",
-        "description": "Trace u, dv selections and negative signs across integration steps.",
-        "difficulty": "Advanced",
-    },
-    {
-        "id": "py_recursion",
-        "title": "Recursion Depth & Overlapping Call Stacks",
-        "subject": "Python",
-        "description": "Identify redundant subproblem evaluations and missing base cases.",
-        "difficulty": "Intermediate",
-    },
-    {
-        "id": "py_indexing",
-        "title": "2D Grid Traversal & Matrix Boundaries",
-        "subject": "Python",
-        "description": "Safely bound grid checks and prevent off-by-one IndexErrors.",
-        "difficulty": "Beginner",
-    },
-    {
-        "id": "py_mutability",
-        "title": "Mutable Default Arguments in Functions",
-        "subject": "Python",
-        "description": "Prevent state contamination between function calls sharing list/dict defaults.",
-        "difficulty": "Intermediate",
-    },
-]
-
-
 @app.get("/api/practice/catalog")
 def get_practice_catalog():
-    """Returns the curriculum modules available in Practice Lab."""
-    return jsonify({
-        "total_modules": len(PRACTICE_CATALOG),
-        "modules": PRACTICE_CATALOG,
-    })
+    """The Practice Lab topics, grouped by subject."""
+    return jsonify(practice_lab.catalog())
 
 
 @app.post("/api/practice/generate")
 def generate_practice_question():
-    """Generates an instant practice question based on the selected curriculum topic."""
+    """A new problem for a topic. Only the problem goes to the browser; its answer key stays here."""
     data = request.get_json(silent=True) or {}
-    topic_id = data.get("topic_id", "math_quadratic")
-
-    if topic_id == "math_quadratic":
-        problem = {
-            "id": f"prac_{uuid.uuid4().hex[:8]}",
-            "topic_id": topic_id,
-            "subject": "Mathematics",
-            "title": "Factor the quadratic",
-            "prompt": "Factor the polynomial: 3x² + 7x + 2 into two binomial factors (ax + b)(cx + d).",
-            "starter": "(3x + 1)(x + 2)",
-            "expected_answer": "(3x + 1)(x + 2)",
-            "hints": ["Find two numbers that multiply to 3 * 2 = 6 and add to 7.", "Rewrite 7x as 6x + 1x."],
-            "solution": "3x² + 6x + 1x + 2 = 3x(x + 2) + 1(x + 2) = (3x + 1)(x + 2)."
-        }
-    elif topic_id == "math_fractions":
-        base_prob = backend_code.get_fast_problem("M1_add_across", difficulty=1)
-        problem = {
-            "id": f"prac_{uuid.uuid4().hex[:8]}",
-            "topic_id": topic_id,
-            "subject": "Mathematics",
-            "title": "Add Fractions with Unequal Denominators",
-            "prompt": f"Compute the exact value of: {base_prob['text']}",
-            "starter": "",
-            "expected_answer": base_prob["correct_answer"],
-            "hints": ["Find a common denominator first, do not add the denominators straight across!"],
-            "solution": f"The exact sum is {base_prob['correct_answer']}."
-        }
-    elif topic_id == "math_calculus":
-        problem = {
-            "id": f"prac_{uuid.uuid4().hex[:8]}",
-            "topic_id": topic_id,
-            "subject": "Mathematics",
-            "title": "Integration by Parts Sign Check",
-            "prompt": "Evaluate: ∫ x · sin(x) dx using integration by parts. What is the final antiderivative?",
-            "starter": "-x*cos(x) + sin(x) + C",
-            "expected_answer": "-x*cos(x) + sin(x) + C",
-            "hints": ["Let u = x and dv = sin(x) dx.", "v = -cos(x). Remember: ∫ u dv = u*v - ∫ v du."],
-            "solution": "u = x, du = dx; dv = sin(x) dx, v = -cos(x).\n∫ x sin(x) dx = -x cos(x) - ∫ (-cos(x)) dx = -x cos(x) + ∫ cos(x) dx = -x cos(x) + sin(x) + C."
-        }
-    elif topic_id == "py_recursion":
-        problem = {
-            "id": f"prac_{uuid.uuid4().hex[:8]}",
-            "topic_id": topic_id,
-            "subject": "Python",
-            "title": "Add Base Case to Recursive Countdown",
-            "prompt": "Fix this recursive function so it terminates when n reaches 0 without causing RecursionError:",
-            "starter": "def countdown(n):\n    print(n)\n    return countdown(n - 1)",
-            "expected_answer": "def countdown(n):\n    if n <= 0:\n        return\n    print(n)\n    return countdown(n - 1)",
-            "hints": ["Add an `if n <= 0:` check at the start to stop further calls."],
-            "solution": "Add `if n <= 0: return` as the base case before calling `countdown(n - 1)`."
-        }
-    elif topic_id == "py_indexing":
-        problem = {
-            "id": f"prac_{uuid.uuid4().hex[:8]}",
-            "topic_id": topic_id,
-            "subject": "Python",
-            "title": "Prevent 2D Grid IndexError",
-            "prompt": "Fix the boundary check so accessing `grid[r][c + 1]` never raises an IndexError:",
-            "starter": "def has_right_neighbor(grid, r, c):\n    # Add safe condition here\n    return grid[r][c + 1] is not None",
-            "expected_answer": "def has_right_neighbor(grid, r, c):\n    if c + 1 < len(grid[r]):\n        return grid[r][c + 1] is not None\n    return False",
-            "hints": ["Ensure `c + 1 < len(grid[r])` before indexing `[c + 1]`."],
-            "solution": "Check `c + 1 < len(grid[r])` first to guard against out-of-bounds column access."
-        }
-    else:
-        problem = {
-            "id": f"prac_{uuid.uuid4().hex[:8]}",
-            "topic_id": topic_id,
-            "subject": "Python",
-            "title": "Fix Mutable Default Argument",
-            "prompt": "Fix the shared default list so subsequent calls receive fresh lists:",
-            "starter": "def append_value(val, target=[]):\n    target.append(val)\n    return target",
-            "expected_answer": "def append_value(val, target=None):\n    if target is None:\n        target = []\n    target.append(val)\n    return target",
-            "hints": ["Use `target=None` in the function header and initialize inside the body."],
-            "solution": "Default arguments are evaluated once at function definition. Use `target=None` and initialize `target = []` inside."
-        }
-
-    return jsonify({"problem": problem})
+    learner_id = _current_learner_id()
+    topic_id = str(data.get("topic_id", ""))
+    if topic_id not in practice_lab.TOPIC_BY_ID:
+        return jsonify({"error": "Unknown practice topic."}), 400
+    weakest = None
+    if topic_id in ("math_fractions", "math_fraction_division"):
+        masteries = backend_code.get_bkt_masteries(learner_id)
+        rules = backend_code.BUGS_ADD if topic_id == "math_fractions" else backend_code.BUGS_DIV
+        weakest = min(rules, key=lambda b: masteries.get(b, backend_code.DEFAULT_BKT_PARAMS["p_init"]))
+    public, key = practice_lab.generate(topic_id, weakest_bug=weakest)
+    conn = backend_code.get_connection()
+    with conn:
+        public["id"] = answer_keys.issue(conn, learner_id, "practice", key)
+    conn.close()
+    return jsonify({"problem": public})
 
 
 @app.post("/api/practice/verify")
 def verify_practice_answer():
-    """Evaluates learner's practice answer, updates BKT mastery, and provides feedback."""
+    """Grades a Practice Lab answer against the stored key, updates mastery, and pays XP on the first solve."""
     data = request.get_json(silent=True) or {}
     learner_id = _current_learner_id()
-    problem_id = str(data.get("problem_id", ""))
-    user_answer = str(data.get("user_answer", "")).strip()
-    expected = str(data.get("expected_answer", "")).strip()
-    topic_id = str(data.get("topic_id", "math_quadratic"))
-    subject = str(data.get("subject", "Mathematics"))
-
-    if not user_answer:
+    problem_id = sanitize_input_text(str(data.get("problem_id", "")), max_length=80)
+    answer = str(data.get("answer", "")).strip()[:4000]
+    if not answer:
         return jsonify({"error": "Answer cannot be blank"}), 400
 
-    norm_user = re.sub(r"\s+", "", user_answer.lower().replace(";", ""))
-    norm_exp = re.sub(r"\s+", "", expected.lower().replace(";", ""))
+    conn = backend_code.get_connection()
+    key = answer_keys.fetch(conn, problem_id, learner_id, kind="practice") if problem_id else None
+    if not key:
+        conn.close()
+        return jsonify({"error": "This problem has expired. Generate a new one."}), 404
+    graded = practice_lab.grade(key, answer)
+    with conn:
+        first_solve = answer_keys.record_attempt(conn, problem_id, graded["correct"])
+    conn.close()
 
-    is_correct = False
-    if norm_user == norm_exp:
-        is_correct = True
-    elif "/" in user_answer and "/" in expected:
-        u_frac = backend_code.parse_fraction(user_answer)
-        e_frac = backend_code.parse_fraction(expected)
-        if u_frac and e_frac and u_frac == e_frac:
-            is_correct = True
-    elif "(" in norm_user and "(" in norm_exp:
-        u_factors = sorted(re.findall(r"\([^)]+\)", norm_user))
-        e_factors = sorted(re.findall(r"\([^)]+\)", norm_exp))
-        if u_factors and u_factors == e_factors:
-            is_correct = True
-
-    if not is_correct and subject.lower() == "python":
-        if "None" in expected and "None" in user_answer:
-            is_correct = True
-        elif "<=" in expected and "<=" in user_answer:
-            is_correct = True
-        elif "<len" in norm_exp and ("<len" in norm_user or "<=" in norm_user):
-            is_correct = True
-
-    backend_code.log_attempt_db(
-        learner_id=learner_id,
-        session_id=f"prac_{problem_id}",
-        problem_id=problem_id,
-        target_misc=topic_id,
-        answer=user_answer,
-        correct=1 if is_correct else 0,
-        predicted_misc=None if is_correct else topic_id,
-        confidence=0.95,
-    )
-
-    feedback_msg = (
-        "Excellent! You accurately resolved the misconception."
-        if is_correct
-        else f"Not quite. Notice where the expression diverges from the expected pattern. Compare with: {expected}"
-    )
-
+    concept = graded.get("concept")
+    if concept and not key["solved"]:
+        backend_code.log_attempt_db(
+            learner_id=learner_id, session_id=f"lab_{problem_id}", problem_id=problem_id, target_misc=concept,
+            answer=answer[:500], correct=int(graded["correct"]),
+            predicted_misc=None if graded["correct"] else (graded.get("detected_bug") or concept), confidence=0.95,
+        )
+    xp = _award(learner_id, "practice_correct", f"lab:{problem_id}", True) if first_solve else None
+    mastery = backend_code.get_bkt_masteries(learner_id).get(concept) if concept else None
+    show_solution = graded["correct"] or key["attempts"] + 1 >= 2
     return jsonify({
-        "correct": is_correct,
-        "feedback": feedback_msg,
-        "expected_solution": data.get("solution") or expected,
-        "mastery_increase": "+4.2%" if is_correct else "-1.5%",
+        "correct": graded["correct"],
+        "feedback": graded["feedback"],
+        "details": graded.get("details"),
+        "detected_bug": graded.get("detected_bug"),
+        "concept": concept,
+        "updated_mastery": mastery,
+        "solution": key["solution"] if show_solution else None,
+        "attempts": key["attempts"] + 1,
+        "xp": xp,
     })
 
 
@@ -995,7 +838,7 @@ def _prepare_tutor_request(body: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any
         "question": question,
         "subject": sanitize_input_text(str(body.get("subject", "Mathematics")), max_length=64),
         "mode": sanitize_input_text(str(body.get("mode", "diagnostic")), max_length=64),
-        "learner_id": sanitize_input_text(str(body.get("learner_id", "student_demo")), max_length=64) or "student_demo",
+        "learner_id": _current_learner_id(),
         "practice_count": practice_count,
         "language": sanitize_input_text(str(body.get("language", "en")), max_length=16).lower() or "en",
     }, None
@@ -1031,12 +874,15 @@ def llm_answer():
             misconception = classify_misconception(subject, question, metadata)
             result["misconception"] = misconception
             result["practice_set"] = result.get("practice_set") or generate_practice_set(subject, misconception, count=6)
+            _register_legacy_practice(result["practice_set"], subject, learner_id)
         
+        _remember_practice_owner(result.get("practice_set"), learner_id)
         # Localize Socratic response into requested Indic language
         lang = prepared.get("language", "en")
         if lang and lang != "en":
             result = indic_tutor.localize_tutor_response(result, lang)
 
+        result["practice_set"] = _public_practice_set(result.get("practice_set"))
         return jsonify(result)
     except Exception:
         app.logger.exception("llm_answer failed")
@@ -1053,46 +899,49 @@ def tutor_agents_sync():
 
 @app.post("/api/tutor/stream")
 def tutor_agents_stream():
-    """Newline-delimited JSON events: start, grounding, agent_start, agent_result, revision, complete/error."""
+    """Newline-delimited JSON events: start, grounding, agent_start, agent_result, revision, complete/error.
+
+    The session is saved once, here, under a UUID that the ``complete`` event returns as ``session_id``;
+    the browser must not save it again.
+    """
     prepared, error = _prepare_tutor_request(request.get_json(silent=True) or {})
     if error:
         return error
-    memory_lifecycle.pre_observe(prepared["learner_id"], prepared["question"])
+    learner_id = prepared["learner_id"]
+    memory_lifecycle.pre_observe(learner_id, prepared["question"])
     if not _tutor_slots.acquire(blocking=False):
         return jsonify({"error": "The tutor is busy with other learners. Please retry in a few seconds."}), 429
 
-    user_id = (g.user or {}).get("id")
     token = _current_auth_token()
+    user_id = None if (g.user or {}).get("anonymous") else (g.user or {}).get("id")
+    lang = prepared.get("language", "en")
+    session_id = backend_code.new_session_id()
 
     def generate():
         try:
             for event in llm_engine.stream_agents(
-                prepared["subject"], prepared["question"], prepared["mode"], prepared["learner_id"],
+                prepared["subject"], prepared["question"], prepared["mode"], learner_id,
                 practice_count=prepared["practice_count"],
             ):
-                lang = prepared.get("language", "en")
-                if event.get("event") == "agent_result" and event.get("agent") == "explainer" and isinstance(event.get("result"), dict) and lang != "en":
-                    dummy = {"misconception": event["result"].get("misconception") or prepared["question"], "answer": event["result"].get("explanation", "")}
-                    loc = indic_tutor.localize_tutor_response(dummy, lang)
-                    if loc.get("localized"):
-                        event["result"]["explanation"] = loc["answer"]
+                if lang != "en" and event.get("event") == "agent_result" and event.get("agent") == "explainer" \
+                        and isinstance(event.get("data"), dict):
+                    event["data"] = indic_tutor.localize_explanation(event["data"], lang)
+                elif event.get("event") == "agent_result" and event.get("agent") == "practice":
+                    event["data"] = _public_practice_set(event.get("data"))
                 elif event.get("event") == "complete" and isinstance(event.get("result"), dict):
-                    if lang and lang != "en":
-                        event["result"] = indic_tutor.localize_tutor_response(event["result"], lang)
+                    result = event["result"]
+                    if lang != "en":
+                        result = indic_tutor.localize_tutor_response(result, lang)
+                    _remember_practice_owner(result.get("practice_set"), learner_id)
                     # Keep approved answers to continue fine-tuning the model on learners' questions.
-                    example_id = training_store.save_example(
-                        user_id, prepared["subject"], prepared["question"], event["result"])
-                    event["result"]["training_example_id"] = example_id
-                    # Persist session to tutor library and Supabase cloud
-                    backend_code.save_tutor_session(
-                        learner_id=user_id or prepared["learner_id"],
-                        question=prepared["question"],
-                        subject=prepared["subject"],
-                        misconception=event["result"].get("misconception"),
-                        result=event["result"],
-                        session_id=event["result"].get("sample_id"),
+                    result["training_example_id"] = training_store.save_example(
+                        user_id, prepared["subject"], prepared["question"], result)
+                    result["session_id"] = backend_code.save_tutor_session(
+                        learner_id=learner_id, question=prepared["question"], subject=prepared["subject"],
+                        misconception=result.get("misconception"), result=result, session_id=session_id,
                         auth_token=token,
                     )
+                    event["result"] = {**result, "practice_set": _public_practice_set(result.get("practice_set"))}
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         except Exception:
             app.logger.exception("tutor stream failed")
@@ -1107,14 +956,62 @@ def tutor_agents_stream():
     )
 
 
+# Fields of a practice item that would give the answer away. They stay in the server's practice store and are
+# returned by /api/practice/submit after the learner answers.
+_PRIVATE_PRACTICE_FIELDS = frozenset({"correct_answer", "correct_code", "expected_output", "explanation", "solution",
+                                      "answer", "bug_answers"})
+
+
+def _public_practice_set(practice_set: Any) -> Any:
+    if not isinstance(practice_set, dict):
+        return practice_set
+    out = dict(practice_set)
+    out["questions"] = [{k: v for k, v in q.items() if k not in _PRIVATE_PRACTICE_FIELDS}
+                        for q in practice_set.get("questions") or [] if isinstance(q, dict)]
+    return out
+
+
+def _register_legacy_practice(practice_set: Dict[str, Any], subject: str, learner_id: str) -> None:
+    """Deterministic-engine practice (LLM_ONLY_MODEL=0) gets the same server-side keys as the agents' practice."""
+    from tutor_agents.pipeline import practice_store
+
+    set_id = f"legacy_{uuid.uuid4().hex[:12]}"
+    for i, q in enumerate(practice_set.get("questions") or [], start=1):
+        q["id"], q["set_id"] = f"{set_id}_{i}", set_id
+        q.setdefault("subject", subject)
+        q.setdefault("misconception", q.get("target_misconception"))
+    practice_set["set_id"] = set_id
+    practice_store.put_many({q["id"]: dict(q) for q in practice_set.get("questions") or []})
+    _remember_practice_owner(practice_set, learner_id)
+
+
+# Which learner each practice round (set_id) belongs to, so nobody can answer or extend someone else's.
+_practice_owners: Dict[str, str] = {}
+_practice_owners_lock = threading.Lock()
+
+
+def _remember_practice_owner(practice_set: Any, learner_id: str) -> None:
+    if not isinstance(practice_set, dict) or not practice_set.get("set_id"):
+        return
+    with _practice_owners_lock:
+        _practice_owners[str(practice_set["set_id"])] = learner_id
+        while len(_practice_owners) > 5000:
+            _practice_owners.pop(next(iter(_practice_owners)))
+
+
+def _owns_practice_set(set_id: Optional[str], learner_id: str) -> bool:
+    with _practice_owners_lock:
+        return bool(set_id) and _practice_owners.get(str(set_id)) == learner_id
+
+
 @app.post("/api/practice/submit")
 def submit_practice_attempt():
     """Grades one targeted math or Python practice item and records progress."""
     from tutor_agents.pipeline import practice_store
 
     body = request.get_json(silent=True) or {}
-    learner_id = sanitize_input_text(str(body.get("learner_id", "student_demo")), max_length=64) or "student_demo"
-    session_id = sanitize_input_text(str(body.get("session_id", "practice_session")), max_length=64) or "practice_session"
+    learner_id = _current_learner_id()
+    session_id = sanitize_input_text(str(body.get("session_id", "")), max_length=64) or None
     practice_id = sanitize_input_text(str(body.get("practice_id", "")), max_length=128)
     subject = sanitize_input_text(str(body.get("subject", "Mathematics")), max_length=64)
     misconception = sanitize_input_text(str(body.get("misconception", "M1_add_across")), max_length=64)
@@ -1124,13 +1021,15 @@ def submit_practice_attempt():
         return jsonify({"error": "Practice ID and answer are required."}), 400
 
     # Items written by the Practice agent are graded against the server's own record, never
-    # against answers echoed back by the browser.
+    # against answers echoed back by the browser, and only for the learner the round was made for.
     stored = practice_store.get(practice_id)
-    if stored:
-        subject = stored.get("subject", subject)
+    if not stored or not _owns_practice_set(stored.get("set_id"), learner_id):
+        return jsonify({"error": "This practice problem has expired. Ask your question again for new ones."}), 404
+    subject = stored.get("subject", subject)
+    misconception = stored.get("misconception") or misconception
 
     if subject.lower() in {"python", "coding", "programming", "computer science", "cs"}:
-        if stored and stored.get("type") == "code":
+        if stored.get("type") == "code":
             from backend.sandbox import run_student_code
 
             run = run_student_code(answer)
@@ -1150,15 +1049,15 @@ def submit_practice_attempt():
 
             _, metadata = python_debugger.analyze_and_explain(answer)
             correct = metadata.get("status") == "code_executes_cleanly"
-            correct_code, explanation = _code_solution(str(body.get("reference_code", "")), misconception)
+            correct_code, explanation = _code_solution(str(stored.get("code") or ""), misconception)
             details = {"metadata": metadata, "correct_code": correct_code, "explanation": explanation}
     else:
-        correct_answer = sanitize_math_answer(str((stored or {}).get("correct_answer") or body.get("correct_answer", "")))
+        correct_answer = sanitize_math_answer(str(stored.get("correct_answer") or ""))
         correct, parsed = backend_code.check_answer(sanitize_math_answer(answer), correct_answer)
         details = {
             "student_parsed": backend_code.format_fraction(parsed) if parsed else answer,
             "correct_answer": correct_answer,
-            "explanation": (stored or {}).get("explanation") or (
+            "explanation": stored.get("explanation") or (
                 "Find a common denominator, scale each numerator by the same factor, "
                 "then add the numerators and reduce the fraction."
             ),
@@ -1175,8 +1074,9 @@ def submit_practice_attempt():
         auth_token=token,
         answer=answer,
     )
+    xp = _award(learner_id, "practice_correct", f"round:{practice_id}", True) if correct else None
     round_info = None
-    if stored and stored.get("set_id"):
+    if stored.get("set_id"):
         from tutor_agents.pipeline import record_practice_result
 
         round_info = record_practice_result(stored["set_id"], practice_id, correct, answer)
@@ -1186,6 +1086,7 @@ def submit_practice_attempt():
         "misconception": misconception,
         "progress": backend_code.get_practice_progress(learner_id),
         "round": round_info,
+        "xp": xp,
         **details,
     })
 
@@ -1198,12 +1099,17 @@ def next_practice_round():
 
     body = request.get_json(silent=True) or {}
     set_id = sanitize_input_text(str(body.get("set_id", "")), max_length=64)
+    learner_id = _current_learner_id()
     if not set_id:
         return jsonify({"error": "set_id is required."}), 400
+    if not _owns_practice_set(set_id, learner_id):
+        return jsonify({"error": "This practice round has expired. Ask your question again."}), 404
     if not _tutor_slots.acquire(blocking=False):
         return jsonify({"error": "The tutor is busy with other learners. Please retry in a few seconds."}), 429
     try:
-        return jsonify(get_pipeline().next_practice(set_id))
+        new_round = get_pipeline().next_practice(set_id)
+        _remember_practice_owner(new_round, learner_id)
+        return jsonify(_public_practice_set(new_round))
     except KeyError:
         return jsonify({"error": "This practice round has expired. Ask your question again."}), 404
     except ValueError as exc:
@@ -1223,14 +1129,17 @@ def submit_feedback():
     data = request.get_json(silent=True) or {}
     sample_id = str(data.get("sample_id", "")).strip()
     feedback = str(data.get("feedback", "helpful")).strip()
-    notes = data.get("notes")
-
+    notes = sanitize_input_text(str(data["notes"]), max_length=500) if data.get("notes") else None
+    if feedback not in ("helpful", "unhelpful"):
+        return jsonify({"error": "feedback must be 'helpful' or 'unhelpful'."}), 400
     if not sample_id and not data.get("training_example_id"):
         return jsonify({"error": "Sample ID is required."}), 400
 
-    success = llm_engine.update_sample_feedback(sample_id, feedback, notes)
+    success = llm_engine.update_sample_feedback(sample_id, feedback, notes, learner_id=_current_learner_id()) \
+        if sample_id else False
     example_id = str(data.get("training_example_id") or "").strip()
-    rated = training_store.rate_example((g.user or {}).get("id"), example_id, feedback) if example_id else False
+    signed_in = None if (g.user or {}).get("anonymous") else (g.user or {}).get("id")
+    rated = training_store.rate_example(signed_in, example_id, feedback) if example_id else False
     return jsonify({"success": success, "sample_id": sample_id, "training_example_rated": rated})
 
 
@@ -1292,18 +1201,6 @@ def export_dataset():
         )
 
 
-@app.post("/api/llm/train")
-def trigger_training():
-    return jsonify({
-        "status": "disabled",
-        "message": (
-            "Online training is disabled. "
-            "Export the collected dataset and run real LoRA "
-            "training in your Kaggle training workflow."
-        ),
-    }), 410
-
-
 @app.post("/api/python/debug")
 def debug_python_code():
     """Compiles and debugs Python code, returning AST analysis, runtime errors, and Socratic fix."""
@@ -1321,7 +1218,7 @@ def debug_python_code():
         instruction="Debug and explain the provided Python code.",
         user_input=code,
         model_output=explanation,
-        learner_id=str(body.get("learner_id", "student_demo")),
+        learner_id=_current_learner_id(),
         misconception=meta.get("error_category", "python_debugging"),
         metadata=meta,
     )

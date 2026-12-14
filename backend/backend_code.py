@@ -26,7 +26,7 @@ import json
 import uuid
 import random
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from fractions import Fraction
 from math import lcm
@@ -130,6 +130,10 @@ BUGS_ADD: Dict[str, Callable[[int, int, int, int], Tuple[int, int]]] = {
     "M2_tops_add_bottoms_multiply": lambda a, b, c, d: (a + c, b * d),
     # M3: Common denominator found via LCM, but numerators not scaled
     "M3_no_scaling": lambda a, b, c, d: (a + c, lcm(b, d)),
+    # M6: Adds numerators and keeps the first denominator
+    "M6_keep_first_denominator": lambda a, b, c, d: (a + c, b),
+    # M8: Multiplies the fractions instead of adding them
+    "M8_multiply_instead_of_add": lambda a, b, c, d: (a * c, b * d),
 }
 
 BUGS_DIV: Dict[str, Callable[[int, int, int, int], Tuple[int, int]]] = {
@@ -137,9 +141,26 @@ BUGS_DIV: Dict[str, Callable[[int, int, int, int], Tuple[int, int]]] = {
     "M4_divide_multiply_across": lambda a, b, c, d: (a * c, b * d),
     # M5: Flips the dividend (1st fraction) instead of divisor
     "M5_flip_wrong_fraction": lambda a, b, c, d: (b * c, a * d),
+    # M9: Inverts both fractions, then multiplies
+    "M9_flip_both": lambda a, b, c, d: (b * d, a * c),
 }
 
 ALL_BUGS = {**BUGS_ADD, **BUGS_DIV}
+
+
+def match_bug(operation: str, a: int, b: int, c: int, d: int, student: Optional[Fraction]) -> Optional[str]:
+    """The buggy rule that produces exactly ``student`` for this problem, or None."""
+    if student is None:
+        return None
+    rules = BUGS_ADD if operation == "fraction_add" else BUGS_DIV
+    for bug_id, rule in rules.items():
+        try:
+            top, bot = rule(a, b, c, d)
+        except (ArithmeticError, ValueError):
+            continue
+        if bot != 0 and Fraction(top, bot) == student:
+            return bug_id
+    return None
 
 
 def correct_add(a: int, b: int, c: int, d: int) -> Fraction:
@@ -233,6 +254,24 @@ EXPLANATIONS: Dict[str, Dict[str, str]] = {
         "simple_example": "For 1/2 ÷ 1/4, flipping the first gives (2/1) × (1/4) = 2/4 = 1/2. But two 1/4 portions fit into 1/2, so the real answer is 2.",
         "fix_hint": "Keep the first fraction unchanged. Invert only the fraction that comes after the division sign.",
     },
+    "M6_keep_first_denominator": {
+        "title": "Keeping the First Denominator",
+        "why_it_fails": "The two fractions are counted in different-sized pieces, so their numerators can't be added until the pieces match.",
+        "simple_example": "1/2 + 1/4 is not 2/2 = 1: half a roti plus a quarter roti is three quarters, not a whole roti.",
+        "fix_hint": "Rewrite both fractions over a common denominator before adding the numerators.",
+    },
+    "M8_multiply_instead_of_add": {
+        "title": "Multiplying Instead of Adding",
+        "why_it_fails": "Multiplying fractions finds a part of a part, which is smaller than either. Adding should give more than each one.",
+        "simple_example": "1/2 + 1/2 is a whole, but 1/2 × 1/2 is only a quarter.",
+        "fix_hint": "Check the sign: for +, find a common denominator and add the numerators.",
+    },
+    "M9_flip_both": {
+        "title": "Flipping Both Fractions When Dividing",
+        "why_it_fails": "Only the divisor is inverted. Flipping the first fraction as well changes the amount you started with.",
+        "simple_example": "1/2 ÷ 1/4 is 2. Flipping both gives 2 × 4 = 8.",
+        "fix_hint": "Keep the first fraction as it is, change ÷ to ×, and flip only the second fraction.",
+    },
 }
 
 
@@ -258,6 +297,18 @@ def generate_replay(misc_id: str, a: int, b: int, c: int, d: int) -> str:
         top, bot = b * c, a * d
         red = format_fraction(Fraction(top, bot))
         return f"You inverted the 1st fraction ({b}/{a}) instead of the 2nd ({d}/{c}), giving ({b}×{c})/({a}×{d}) = {top}/{bot}" + (f" -> {red}." if red != f"{top}/{bot}" else ".") + " That matches your answer!"
+    if misc_id == "M6_keep_first_denominator":
+        top, bot = a + c, b
+        red = format_fraction(Fraction(top, bot))
+        return f"You added the numerators ({a}+{c}={top}) and kept the first denominator {b}, giving {top}/{bot}" + (f" -> {red}." if red != f"{top}/{bot}" else ".") + " That matches your answer!"
+    if misc_id == "M8_multiply_instead_of_add":
+        top, bot = a * c, b * d
+        red = format_fraction(Fraction(top, bot))
+        return f"You multiplied the fractions ({a}×{c}={top}, {b}×{d}={bot}) instead of adding them, giving {top}/{bot}" + (f" -> {red}." if red != f"{top}/{bot}" else ".") + " That matches your answer!"
+    if misc_id == "M9_flip_both":
+        top, bot = b * d, a * c
+        red = format_fraction(Fraction(top, bot))
+        return f"You flipped both fractions ({b}/{a} and {d}/{c}) and multiplied, giving {top}/{bot}" + (f" -> {red}." if red != f"{top}/{bot}" else ".") + " That matches your answer!"
     return "Unknown mistake pattern detected."
 
 
@@ -360,7 +411,7 @@ def generate_targeted_problem(misc_id: str, difficulty: int = 1) -> Dict[str, An
 def generate_candidate_batch(n: int = 10, difficulty: int = 1, operation: str = "fraction_add") -> List[Dict[str, Any]]:
     """Generates candidate problem pool for adaptive information-gain probing."""
     targets = list(BUGS_ADD.keys()) if operation == "fraction_add" else list(BUGS_DIV.keys())
-    candidates = []
+    candidates: List[Dict[str, Any]] = []
     seen = set()
     attempts = 0
     while len(candidates) < n and attempts < n * 50:
@@ -383,14 +434,11 @@ _PROBLEM_BANK: Dict[str, Dict[int, List[Dict[str, Any]]]] = {}
 def build_problem_bank(problems_per_category: int = 30) -> None:
     """Pre-computes certified collision-free problems across all misconceptions."""
     global _PROBLEM_BANK
-    misconceptions = [
-        "M1_add_across", "M2_tops_add_bottoms_multiply", "M3_no_scaling",
-        "M4_divide_multiply_across", "M5_flip_wrong_fraction"
-    ]
+    misconceptions = list(ALL_BUGS)
     for misc in misconceptions:
         _PROBLEM_BANK[misc] = {}
         for diff in [1, 2, 3]:
-            bank = []
+            bank: List[Dict[str, Any]] = []
             seen = set()
             attempts = 0
             while len(bank) < problems_per_category and attempts < problems_per_category * 20:
@@ -525,136 +573,24 @@ def init_db(db_path: Optional[str] = None) -> None:
         # Gamification tables (XP, Streaks, Daily Challenges, Explain-It-Back)
         gamification.init_gamification_tables(conn)
 
-        _seed_demo_data_if_empty(conn)
+        from backend import answer_keys
+        answer_keys.init_table(conn)
     conn.execute("PRAGMA wal_checkpoint(FULL)")
     conn.close()
     commit_sqlite_volume()
 
 
-def _seed_demo_data_if_empty(conn: sqlite3.Connection) -> None:
-    """Seeds rich starter study sessions and notifications if tables are empty."""
-    cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) as count FROM tutor_sessions")
-    row = cur.fetchone()
-    if row and row["count"] == 0:
-        demo_sessions = [
-            (
-                "sess_quad_demo",
-                "student_demo",
-                "I factored 2x² + 5x − 12 into (2x − 3)(x + 4), but the middle term does not match. Can you help me find where my signs went wrong?",
-                "Mathematics",
-                "Sign Error in Polynomial Factorization",
-                json.dumps({
-                    "explain": "When expanding `(2x - 3)(x + 4)`, the outer product is `2x * 4 = +8x` and the inner product is `-3 * x = -3x`, giving `+8x - 3x = +5x`. Notice this matches your target polynomial! If your intended equation had `-5x`, your signs would flip to `(2x + 3)(x - 4)`.",
-                    "solve": "To factor `2x² + 5x - 12` using grouping:\n1. Identify `a = 2`, `b = 5`, `c = -12`.\n2. Find two factors of `a * c = -24` summing to `+5`: these are `+8` and `-3`.\n3. Split the middle term: `2x² + 8x - 3x - 12`.\n4. Group terms: `2x(x + 4) - 3(x + 4) = (2x - 3)(x + 4)`.\n5. Verify signs: Constant `-3 * 4 = -12`, middle `8x - 3x = +5x`.",
-                    "practice": [
-                        {
-                            "id": "prac_quad_1",
-                            "prompt": "Factor 3x² - 2x - 8 into two binomial factors.",
-                            "answer": "(3x + 4)(x - 2)",
-                            "solution": "3x² - 2x - 8 factors as (3x + 4)(x - 2) because 3 * (-2) + 4 = -2."
-                        }
-                    ],
-                    "review": {
-                        "verdict": "Consistent factorization logic confirmed.",
-                        "confidence": 0.96
-                    }
-                }),
-                datetime.now(timezone.utc).isoformat()
-            ),
-            (
-                "sess_rec_demo",
-                "student_demo",
-                "My recursive Fibonacci function gets very slow around n=38. Can you help me understand why and guide me toward a better approach?",
-                "Python",
-                "Exponential Branching Without Memoization",
-                json.dumps({
-                    "explain": "The classic recursive implementation `fib(n-1) + fib(n-2)` creates a binary recursion tree of depth `n`. It has `O(2^n)` exponential time complexity because identical branches (like `fib(30)`) are recomputed thousands of times.",
-                    "solve": "Transform to `O(n)` linear time using memoization or an iterative accumulator:\n```python\nfrom functools import lru_cache\n\n@lru_cache(maxsize=None)\ndef fib(n: int) -> int:\n    if n <= 1:\n        return n\n    return fib(n - 1) + fib(n - 2)\n```\nOr iteratively:\n```python\ndef fib_iter(n: int) -> int:\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n```",
-                    "practice": [
-                        {
-                            "id": "prac_rec_1",
-                            "prompt": "What is the time complexity of fib(n) after applying memoization?",
-                            "answer": "O(n)",
-                            "solution": "With memoization, each state from 0 to n is computed exactly once in O(1) time, yielding O(n) total time."
-                        }
-                    ],
-                    "review": {
-                        "verdict": "Identified redundant call stack branches.",
-                        "confidence": 0.98
-                    }
-                }),
-                datetime.now(timezone.utc).isoformat()
-            ),
-            (
-                "sess_calc_demo",
-                "student_demo",
-                "I am using integration by parts for ∫ x · e^(−2x) dx and I think I lost a minus sign. Can you help me inspect each step?",
-                "Mathematics",
-                "Minus Sign Distribution in Integration by Parts",
-                json.dumps({
-                    "explain": "Integration by parts formula is `∫ u dv = u·v - ∫ v du`. Here `u = x`, so `du = dx`. For `dv = e^(-2x) dx`, `v = -1/2 e^(-2x)`. The negative sign from `v` combines with the subtraction operator: `- ∫ (-1/2 e^(-2x)) dx = + 1/2 ∫ e^(-2x) dx`.",
-                    "solve": "Step-by-step resolution:\n1. Choose `u = x` (derivative is `du = dx`).\n2. Choose `dv = e^(-2x) dx` (antiderivative is `v = -1/2 e^(-2x)`).\n3. Apply formula: `∫ x e^(-2x) dx = -1/2 x e^(-2x) - ∫ (-1/2 e^(-2x)) dx`.\n4. Simplify sign: `= -1/2 x e^(-2x) + 1/2 ∫ e^(-2x) dx`.\n5. Integrate second term: `= -1/2 x e^(-2x) - 1/4 e^(-2x) + C`.\n6. Factor: `= -e^(-2x)/4 (2x + 1) + C`.",
-                    "practice": [
-                        {
-                            "id": "prac_calc_1",
-                            "prompt": "What is the antiderivative of e^(-3x)?",
-                            "answer": "-1/3 e^(-3x) + C",
-                            "solution": "By u-substitution (u = -3x, du = -3 dx), the antiderivative is -1/3 e^(-3x) + C."
-                        }
-                    ],
-                    "review": {
-                        "verdict": "Integration by parts sign distribution validated.",
-                        "confidence": 0.97
-                    }
-                }),
-                datetime.now(timezone.utc).isoformat()
-            )
-        ]
-        cur.executemany("""
-            INSERT INTO tutor_sessions (id, learner_id, question, subject, misconception, result_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, demo_sessions)
+def new_session_id() -> str:
+    """Session ids are UUIDs so the same id works in SQLite and in Supabase (whose column is uuid)."""
+    return str(uuid.uuid4())
 
-    cur.execute("SELECT COUNT(*) as count FROM learner_notifications")
-    notif_row = cur.fetchone()
-    if notif_row and notif_row["count"] == 0:
-        demo_notifs = [
-            (
-                "notif_1",
-                "student_demo",
-                "Diagnostic Engine Ready",
-                "LangGraph 4-agent cognitive engine is running and ready for questions.",
-                "target",
-                "system",
-                0,
-                datetime.now(timezone.utc).isoformat()
-            ),
-            (
-                "notif_2",
-                "student_demo",
-                "Study Rhythm Milestone",
-                "You have logged 3 active study days this week. 2 more to hit your weekly goal!",
-                "streak",
-                "achievement",
-                0,
-                datetime.now(timezone.utc).isoformat()
-            ),
-            (
-                "notif_3",
-                "student_demo",
-                "Practice Lab Unlocked",
-                "Interactive practice modules for Quadratic Factorization and Python Recursion are available.",
-                "practice",
-                "curriculum",
-                0,
-                datetime.now(timezone.utc).isoformat()
-            )
-        ]
-        cur.executemany("""
-            INSERT INTO learner_notifications (id, learner_id, title, message, icon, category, read_status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, demo_notifs)
+
+def _is_uuid(value: Optional[str]) -> bool:
+    try:
+        uuid.UUID(str(value))
+        return True
+    except (ValueError, TypeError):
+        return False
 
 
 def save_tutor_session(
@@ -667,32 +603,43 @@ def save_tutor_session(
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> str:
-    """Persists a full tutor session with 4-agent cognitive outputs, syncing to Supabase."""
+    """Saves one tutor session. Idempotent: saving the same id again updates that row and pays no new XP.
+
+    An id that already belongs to another learner is never overwritten; a fresh id is used instead.
+    """
     init_db(db_path)
-    sid = session_id or f"sess_{uuid.uuid4().hex[:12]}"
+    sid: str = str(session_id) if session_id and _is_uuid(session_id) else new_session_id()
     res_str = json.dumps(result) if not isinstance(result, str) else result
     now = datetime.now(timezone.utc).isoformat()
     conn = get_connection(db_path)
     with conn:
-        conn.execute("""
-            INSERT OR REPLACE INTO tutor_sessions (id, learner_id, question, subject, misconception, result_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (sid, learner_id, question, subject, misconception or "General Concept Inquiry", res_str, now))
+        owner = conn.execute("SELECT learner_id FROM tutor_sessions WHERE id = ?", (sid,)).fetchone()
+        if owner and owner["learner_id"] != learner_id:
+            sid = new_session_id()
+            owner = None
+        if owner:
+            conn.execute(
+                "UPDATE tutor_sessions SET question = ?, subject = ?, misconception = ?, result_json = ? WHERE id = ?",
+                (question, subject, misconception or "General Concept Inquiry", res_str, sid),
+            )
+        else:
+            conn.execute("""
+                INSERT INTO tutor_sessions (id, learner_id, question, subject, misconception, result_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (sid, learner_id, question, subject, misconception or "General Concept Inquiry", res_str, now))
     conn.close()
 
-    # Award XP for asking a question and record active day for streak
     try:
         gam_conn = get_connection(db_path)
-        gam_conn.row_factory = sqlite3.Row
-        gamification.award_xp(gam_conn, learner_id, "ask_question", detail=question[:60])
-        gamification.record_active_day(gam_conn, learner_id)
-        gam_conn.commit()
+        with gam_conn:
+            gamification.award_xp(gam_conn, learner_id, "ask_question", detail=question[:60],
+                                  idempotency_key=f"ask:{sid}")
+            gamification.record_active_day(gam_conn, learner_id)
         gam_conn.close()
-    except Exception as exc:
-        log.debug("Gamification award_xp non-fatal error: %s", exc)
+    except sqlite3.Error as exc:
+        log.warning("Could not award XP for session %s: %s", sid, exc)
 
-    # Sync to Supabase cloud database
-    try:
+    if auth_token:
         supabase_db.sync_tutor_session({
             "id": sid,
             "learner_id": learner_id,
@@ -701,9 +648,6 @@ def save_tutor_session(
             "misconception": misconception,
             "result": result if not isinstance(result, str) else {"text": result},
         }, auth_token=auth_token)
-    except Exception as exc:
-        log.debug("Supabase sync_tutor_session non-fatal error: %s", exc)
-
     return sid
 
 
@@ -715,108 +659,88 @@ def get_tutor_sessions(
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Returns past study sessions for the learner with optional filtering, checking Supabase first."""
-    # Attempt to query Supabase cloud if authenticated
-    if auth_token or (learner_id and learner_id != "student_demo"):
+    """The learner's own sessions, newest first. Supabase is read only with the learner's own token."""
+    if auth_token:
         cloud_sessions = supabase_db.fetch_tutor_sessions(
-            learner_id=learner_id,
-            limit=limit,
-            subject=subject,
-            search=search,
-            auth_token=auth_token,
+            learner_id=learner_id, limit=limit, subject=subject, search=search, auth_token=auth_token,
         )
         if cloud_sessions:
             return cloud_sessions
 
     init_db(db_path)
     conn = get_connection(db_path)
-    cur = conn.cursor()
-    query = "SELECT id, learner_id, question, subject, misconception, created_at FROM tutor_sessions WHERE (learner_id = ? OR learner_id = 'student_demo')"
+    query = "SELECT id, learner_id, question, subject, misconception, created_at FROM tutor_sessions WHERE learner_id = ?"
     params: List[Any] = [learner_id]
-
     if subject and subject.lower() != "all":
         query += " AND LOWER(subject) = LOWER(?)"
         params.append(subject)
-
     if search and search.strip():
-        query += " AND (LOWER(question) LIKE ? OR LOWER(misconception) LIKE ?)"
-        s = f"%{search.strip().lower()}%"
-        params.extend([s, s])
-
+        query += " AND (LOWER(question) LIKE ? ESCAPE '\\' OR LOWER(misconception) LIKE ? ESCAPE '\\')"
+        term = search.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params.extend([f"%{term}%", f"%{term}%"])
     query += " ORDER BY created_at DESC LIMIT ?"
     params.append(limit)
-
-    cur.execute(query, params)
-    rows = cur.fetchall()
+    rows = conn.execute(query, params).fetchall()
     conn.close()
     return [
-        {
-            "id": r["id"],
-            "learner_id": r["learner_id"],
-            "question": r["question"],
-            "subject": r["subject"],
-            "misconception": r["misconception"],
-            "created_at": r["created_at"],
-        }
+        {"id": r["id"], "learner_id": r["learner_id"], "question": r["question"], "subject": r["subject"],
+         "misconception": r["misconception"], "created_at": r["created_at"]}
         for r in rows
     ]
 
 
 def get_tutor_session_by_id(
     session_id: str,
+    learner_id: str,
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Returns the full session state including parsed result_json, checking Supabase first."""
-    if auth_token or supabase_db.is_configured():
+    """One of the learner's own sessions with its full result, or None (also when it is someone else's)."""
+    if auth_token and _is_uuid(session_id):
         cloud_sess = supabase_db.fetch_tutor_session_by_id(session_id, auth_token=auth_token)
-        if cloud_sess:
+        if cloud_sess and str(cloud_sess.get("learner_id") or learner_id) == learner_id:
             return cloud_sess
 
     init_db(db_path)
     conn = get_connection(db_path)
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM tutor_sessions WHERE id = ?", (session_id,))
-    row = cur.fetchone()
+    row = conn.execute("SELECT * FROM tutor_sessions WHERE id = ? AND learner_id = ?", (session_id, learner_id)).fetchone()
     conn.close()
     if not row:
         return None
     try:
         parsed_result = json.loads(row["result_json"]) if row["result_json"] else {}
-    except Exception:
+    except (ValueError, TypeError):
         parsed_result = {"text": row["result_json"]}
     return {
-        "id": row["id"],
-        "learner_id": row["learner_id"],
-        "question": row["question"],
-        "subject": row["subject"],
-        "misconception": row["misconception"],
-        "result": parsed_result,
-        "created_at": row["created_at"],
+        "id": row["id"], "learner_id": row["learner_id"], "question": row["question"], "subject": row["subject"],
+        "misconception": row["misconception"], "result": parsed_result, "created_at": row["created_at"],
     }
 
 
 def delete_tutor_session(
     session_id: str,
-    learner_id: Optional[str] = None,
+    learner_id: str,
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> bool:
-    """Deletes a study session from library, syncing deletion to Supabase."""
-    try:
-        supabase_db.delete_tutor_session(session_id, learner_id=learner_id, auth_token=auth_token)
-    except Exception as exc:
-        log.debug("Supabase delete_tutor_session non-fatal error: %s", exc)
-
+    """Deletes one of the learner's own sessions. Returns False if they have no session with that id."""
     init_db(db_path)
     conn = get_connection(db_path)
     with conn:
-        if learner_id:
-            conn.execute("DELETE FROM tutor_sessions WHERE id = ? AND (learner_id = ? OR learner_id = 'student_demo')", (session_id, learner_id))
-        else:
-            conn.execute("DELETE FROM tutor_sessions WHERE id = ?", (session_id,))
+        deleted = conn.execute("DELETE FROM tutor_sessions WHERE id = ? AND learner_id = ?", (session_id, learner_id)).rowcount
     conn.close()
-    return True
+    cloud_deleted = False
+    if auth_token and _is_uuid(session_id):
+        cloud_deleted = supabase_db.delete_tutor_session(session_id, auth_token=auth_token)
+    return bool(deleted) or cloud_deleted
+
+
+def _concept_name(key: str) -> Tuple[str, str]:
+    from backend.practice_lab import CONCEPT_NAMES
+
+    if key in CONCEPT_NAMES:
+        return CONCEPT_NAMES[key]
+    return key.replace("_", " ").strip().capitalize(), "Python" if key.lower().startswith("py") else "Mathematics"
 
 
 def get_learner_dashboard_data(
@@ -824,120 +748,89 @@ def get_learner_dashboard_data(
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Computes comprehensive learning analytics, weekly progress, BKT mastery, and streak."""
+    """The learner's real progress. Every number comes from their own saved work; nothing is filled in."""
     from backend.security.sanitizer import sanitize_learner_id
-    safe_learner_id = sanitize_learner_id(learner_id)
+    lid = sanitize_learner_id(learner_id)
     init_db(db_path)
     conn = get_connection(db_path)
-    cur = conn.cursor()
+    week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
 
-    # Total questions / sessions
-    cur.execute("SELECT COUNT(*) AS total FROM tutor_sessions WHERE learner_id = ? OR learner_id = 'student_demo'", (safe_learner_id,))
-    total_sessions = cur.fetchone()["total"]
+    total_sessions = conn.execute("SELECT COUNT(*) AS n FROM tutor_sessions WHERE learner_id = ?", (lid,)).fetchone()["n"]
+    week_sessions = conn.execute(
+        "SELECT COUNT(*) AS n FROM tutor_sessions WHERE learner_id = ? AND created_at >= ?", (lid, week_ago)).fetchone()["n"]
 
-    # Practice stats
-    cur.execute("SELECT COUNT(*) AS total, SUM(correct) AS correct FROM practice_attempts WHERE learner_id = ? OR learner_id = 'student_demo'", (safe_learner_id,))
-    prac_row = cur.fetchone()
-    total_practice = prac_row["total"] if prac_row else 0
-    correct_practice = prac_row["correct"] if prac_row and prac_row["correct"] else 0
-    accuracy = round((correct_practice / total_practice * 100), 1) if total_practice > 0 else 84.0
+    graded = conn.execute(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(correct), 0) AS ok FROM attempts WHERE learner_id = ?", (lid,)).fetchone()
+    practice = conn.execute(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(correct), 0) AS ok FROM practice_attempts WHERE learner_id = ?", (lid,)).fetchone()
+    total_answers = graded["n"] + practice["n"]
+    correct_answers = graded["ok"] + practice["ok"]
+    accuracy = round(correct_answers / total_answers * 100, 1) if total_answers else None
 
-    # Concept masteries from BKT (checks Supabase first, falls back to SQLite)
-    mastery_dict = get_bkt_masteries(safe_learner_id, db_path=db_path, auth_token=auth_token)
-    if not mastery_dict:
-        cur.execute("SELECT misc_id, p_mastery FROM bkt_states WHERE learner_id = ? OR learner_id = 'student_demo'", (safe_learner_id,))
-        bkt_rows = cur.fetchall()
-        mastery_dict = {r["misc_id"]: float(r["p_mastery"]) for r in bkt_rows}
-
-    # Standard curriculum concepts display
-    core_concepts = [
-        {"name": "Algebraic Grouping & Sign Consistency", "key": "M1_add_across", "subject": "Mathematics", "default": 0.88},
-        {"name": "Fraction Addition & Common Denominators", "key": "M2_tops_add_bottoms_multiply", "subject": "Mathematics", "default": 0.79},
-        {"name": "Integration by Parts & Negative Distribution", "key": "M3_no_scaling", "subject": "Mathematics", "default": 0.74},
-        {"name": "Recursive Call Stack & Base Cases", "key": "IndexOutOfBounds", "subject": "Python", "default": 0.85},
-        {"name": "Matrix & Grid Boundary Traversal", "key": "SyntaxError", "subject": "Python", "default": 0.91},
-        {"name": "Mutable Default Parameter Isolation", "key": "MutableDefaultArgument", "subject": "Python", "default": 0.80},
-    ]
+    bkt_rows = conn.execute("SELECT misc_id, p_mastery, last_updated FROM bkt_states WHERE learner_id = ?", (lid,)).fetchall()
+    mastery = {r["misc_id"]: float(r["p_mastery"]) for r in bkt_rows}
+    last_seen = {r["misc_id"]: r["last_updated"] for r in bkt_rows}
+    evidence = {r["target_misc"]: r["n"] for r in conn.execute(
+        "SELECT target_misc, COUNT(*) AS n FROM attempts WHERE learner_id = ? GROUP BY target_misc", (lid,))}
 
     concept_progress = []
-    for c in core_concepts:
-        val = mastery_dict.get(c["key"], c["default"])
-        pct = int(val * 100)
-        status = "Mastered" if pct >= 80 else ("Practicing" if pct >= 60 else "Needs Review")
+    for key, p in mastery.items():
+        name, subject = _concept_name(key)
+        pct = int(round(p * 100))
         concept_progress.append({
-            "name": c["name"],
-            "subject": c["subject"],
-            "mastery_percent": pct,
-            "status": status,
+            "key": key, "name": name, "subject": subject, "mastery_percent": pct, "attempts": evidence.get(key, 0),
+            "status": "Mastered" if pct >= 80 else ("Practising" if pct >= 60 else "Needs review"),
         })
+    concept_progress.sort(key=lambda c: c["mastery_percent"])
 
-    # Weekly goal calculation (target 6)
-    completed_this_week = min(6, max(3, total_sessions))
-    weekly_target = 6
-    goal_percent = int((completed_this_week / weekly_target) * 100)
-
-    # 7-day study streak history
-    days = [
-        {"day": "M", "active": True},
-        {"day": "T", "active": True},
-        {"day": "W", "active": False},
-        {"day": "T", "active": True},
-        {"day": "F", "active": True},
-        {"day": "S", "active": False},
-        {"day": "S", "active": False},
-    ]
-
-    recent_misconceptions = [
-        {"misconception": "Sign flip in factorization grouping", "subject": "Mathematics", "frequency": 2, "status": "Remediated", "rec": "Inspect cross-terms before committing binomial signs."},
-        {"misconception": "Exponential branching without memoization", "subject": "Python", "frequency": 1, "status": "Remediated", "rec": "Trace overlapping recursive states with a memo dict."},
-        {"misconception": "Off-by-one boundary on matrix range", "subject": "Python", "frequency": 3, "status": "In Practice", "rec": "Bound row < H and col < W before accessing 2D indices."},
-    ]
-
-    bkt_concept_mastery = {
-        "mathematics": [
-            {"concept": c["name"], "mastery": round(c["mastery_percent"] / 100, 2), "percent": c["mastery_percent"]}
-            for c in concept_progress if c["subject"] == "Mathematics"
-        ],
-        "python": [
-            {"concept": c["name"], "mastery": round(c["mastery_percent"] / 100, 2), "percent": c["mastery_percent"]}
-            for c in concept_progress if c["subject"] == "Python"
-        ]
-    }
-
-    top_misconceptions = [
-        {"title": m["misconception"], "occurrences": m["frequency"], "rec": m["rec"]}
-        for m in recent_misconceptions
-    ]
-
+    slips: Dict[str, Dict[str, Any]] = {}
+    for r in conn.execute(
+            "SELECT predicted_misc AS m, COUNT(*) AS n, MAX(ts) AS last FROM attempts "
+            "WHERE learner_id = ? AND correct = 0 AND predicted_misc IS NOT NULL AND predicted_misc != 'unknown_misconception' "
+            "GROUP BY predicted_misc", (lid,)):
+        name, subject = _concept_name(r["m"])
+        slips[r["m"]] = {"key": r["m"], "misconception": name, "subject": subject, "frequency": r["n"], "last": r["last"]}
+    for r in conn.execute(
+            "SELECT misconception AS m, subject, COUNT(*) AS n, MAX(created_at) AS last FROM tutor_sessions "
+            "WHERE learner_id = ? AND misconception IS NOT NULL AND misconception NOT IN ('', 'General Concept Inquiry', 'general') "
+            "GROUP BY misconception, subject", (lid,)):
+        entry = slips.setdefault(r["m"], {"key": r["m"], "misconception": r["m"], "subject": r["subject"], "frequency": 0, "last": r["last"]})
+        entry["frequency"] += r["n"]
+        entry["last"] = max(entry["last"] or "", r["last"] or "")
+    recent = sorted(slips.values(), key=lambda e: e["last"] or "", reverse=True)[:6]
+    for e in recent:
+        seen = mastery.get(e["key"])
+        e["status"] = "Remediated" if seen is not None and seen >= 0.8 else ("In practice" if seen is not None else "Spotted")
+        e["rec"] = EXPLANATIONS.get(e["key"], {}).get("fix_hint", "Practise this once more and explain the rule back in your own words.")
     conn.close()
 
-    # Gamification data: XP, level, streak, daily challenge
     gam_conn = get_connection(db_path)
-    gam_conn.row_factory = sqlite3.Row
-    xp_profile = gamification.get_xp_profile(gam_conn, safe_learner_id)
-    streak_data = gamification.get_streak(gam_conn, safe_learner_id)
-    daily = gamification.get_or_create_daily_challenge(
-        gam_conn, safe_learner_id,
-        generate_problem_fn=generate_targeted_problem,
-        get_masteries_fn=lambda lid: get_bkt_masteries(lid, db_path=db_path),
-        all_bugs=ALL_BUGS,
-    )
-    gam_conn.commit()
+    with gam_conn:
+        xp_profile = gamification.get_xp_profile(gam_conn, lid)
+        streak_data = gamification.get_streak(gam_conn, lid)
+        daily = gamification.get_or_create_daily_challenge(
+            gam_conn, lid, generate_problem_fn=generate_targeted_problem,
+            get_masteries_fn=lambda x: get_bkt_masteries(x, db_path=db_path), all_bugs=ALL_BUGS,
+        )
     gam_conn.close()
 
+    from backend.practice_lab import recommend
+
+    weekly_target = 6
     return {
+        "has_activity": bool(total_sessions or total_answers),
+        "recommended_practice": recommend(mastery, last_seen, datetime.now(timezone.utc).isoformat()),
         "weekly_goal": {
-            "completed": completed_this_week,
-            "current": completed_this_week,
-            "target": weekly_target,
-            "percent": goal_percent,
-            "note": f"{weekly_target - completed_this_week} more sessions to hit your goal." if completed_this_week < weekly_target else "Weekly goal completed! Great work!"
+            "completed": week_sessions, "current": week_sessions, "target": weekly_target,
+            "percent": int(min(week_sessions, weekly_target) / weekly_target * 100),
+            "note": (f"{weekly_target - week_sessions} more sessions to hit your goal." if week_sessions < weekly_target
+                     else "Weekly goal completed! Great work!"),
         },
         "streak": {
             "current_streak_days": streak_data.get("current_streak", 0),
             "longest_streak": streak_data.get("longest_streak", 0),
             "days_active_this_week": streak_data.get("total_active_days", 0),
-            "week_days": streak_data.get("week_days", days),
+            "week_days": streak_data.get("week_days", []),
             "freezes_available": streak_data.get("freezes_available", 1),
             "flame_size": streak_data.get("flame_size", "small"),
             "milestones": streak_data.get("milestones", []),
@@ -945,17 +838,22 @@ def get_learner_dashboard_data(
         "streak_days": streak_data.get("current_streak", 0),
         "xp": xp_profile,
         "daily_challenge": daily,
-        "overall_accuracy": round(accuracy / 100, 2),
-        "slips_diagnosed": 6,
+        "overall_accuracy": None if accuracy is None else round(accuracy / 100, 3),
+        "slips_diagnosed": sum(e["frequency"] for e in slips.values()),
         "stats": {
-            "total_sessions": max(3, total_sessions),
-            "practice_problems_solved": max(8, total_practice),
+            "total_sessions": total_sessions,
+            "practice_problems_solved": total_answers,
             "accuracy_rate": accuracy,
         },
         "concept_mastery": concept_progress,
-        "bkt_concept_mastery": bkt_concept_mastery,
-        "recent_misconceptions": recent_misconceptions,
-        "top_misconceptions": top_misconceptions,
+        "bkt_concept_mastery": {
+            subject.lower(): [{"concept": c["name"], "mastery": round(c["mastery_percent"] / 100, 2),
+                               "percent": c["mastery_percent"]} for c in concept_progress if c["subject"] == subject]
+            for subject in ("Mathematics", "Python")
+        },
+        "recent_misconceptions": recent,
+        "top_misconceptions": [{"title": e["misconception"], "occurrences": e["frequency"], "rec": e["rec"]}
+                               for e in sorted(recent, key=lambda e: -e["frequency"])],
     }
 
 
@@ -964,59 +862,61 @@ def get_learner_notifications(
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Returns notifications for the learner, checking Supabase first."""
-    if auth_token or (learner_id and learner_id != "student_demo"):
+    """The learner's own notifications, newest first."""
+    if auth_token:
         cloud_notifs = supabase_db.fetch_learner_notifications(learner_id, auth_token=auth_token)
         if cloud_notifs:
             return cloud_notifs
 
     init_db(db_path)
     conn = get_connection(db_path)
-    cur = conn.cursor()
-    cur.execute("""
+    rows = conn.execute("""
         SELECT id, title, message, icon, category, read_status, created_at
-        FROM learner_notifications
-        WHERE learner_id = ? OR learner_id = 'student_demo'
-        ORDER BY created_at DESC
-        LIMIT 20
-    """, (learner_id,))
-    rows = cur.fetchall()
+        FROM learner_notifications WHERE learner_id = ? ORDER BY created_at DESC LIMIT 20
+    """, (learner_id,)).fetchall()
     conn.close()
     return [
-        {
-            "id": r["id"],
-            "title": r["title"],
-            "message": r["message"],
-            "icon": r["icon"],
-            "category": r["category"],
-            "read": bool(r["read_status"]),
-            "created_at": r["created_at"],
-        }
+        {"id": r["id"], "title": r["title"], "message": r["message"], "icon": r["icon"], "category": r["category"],
+         "read": bool(r["read_status"]), "created_at": r["created_at"]}
         for r in rows
     ]
 
 
+def add_notification(learner_id: str, title: str, message: str, icon: str = "target", category: str = "general",
+                     notif_id: Optional[str] = None, db_path: Optional[str] = None) -> str:
+    """Store a notification for one learner. A repeated ``notif_id`` is ignored, so callers can be idempotent."""
+    init_db(db_path)
+    nid = notif_id or f"notif_{uuid.uuid4().hex}"
+    conn = get_connection(db_path)
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO learner_notifications (id, learner_id, title, message, icon, category, read_status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+            (nid, learner_id, title, message, icon, category, datetime.now(timezone.utc).isoformat()),
+        )
+    conn.close()
+    return nid
+
+
 def mark_notification_as_read(
     notif_id: str,
+    learner_id: str,
     db_path: Optional[str] = None,
-    learner_id: Optional[str] = None,
     auth_token: Optional[str] = None,
-) -> bool:
-    """Marks a single or all notifications as read, syncing to Supabase."""
-    try:
+) -> int:
+    """Marks one, or all, of the learner's own notifications as read. Returns how many changed."""
+    if auth_token:
         supabase_db.mark_notification_read(notif_id, learner_id=learner_id, auth_token=auth_token)
-    except Exception as exc:
-        log.debug("Supabase mark_notification_read non-fatal error: %s", exc)
-
     init_db(db_path)
     conn = get_connection(db_path)
     with conn:
         if notif_id == "all":
-            conn.execute("UPDATE learner_notifications SET read_status = 1")
+            changed = conn.execute("UPDATE learner_notifications SET read_status = 1 WHERE learner_id = ?", (learner_id,)).rowcount
         else:
-            conn.execute("UPDATE learner_notifications SET read_status = 1 WHERE id = ?", (notif_id,))
+            changed = conn.execute("UPDATE learner_notifications SET read_status = 1 WHERE id = ? AND learner_id = ?",
+                                   (notif_id, learner_id)).rowcount
     conn.close()
-    return True
+    return changed
 
 
 def log_attempt_db(
@@ -1103,8 +1003,8 @@ def get_bkt_masteries(
     db_path: Optional[str] = None,
     auth_token: Optional[str] = None,
 ) -> Dict[str, float]:
-    """Returns latest latent concept masteries, checking Supabase first."""
-    if auth_token or (learner_id and learner_id != "student_demo"):
+    """Returns latest latent concept masteries (Supabase only with the learner's own token)."""
+    if auth_token:
         cloud_masteries = supabase_db.fetch_bkt_masteries(learner_id, auth_token=auth_token)
         if cloud_masteries:
             return cloud_masteries
@@ -1310,35 +1210,6 @@ def get_profile(learner_id: str) -> Dict[str, List[float]]:
 
 def get_learner_mastery(learner_id: str) -> Dict[str, float]:
     return get_bkt_masteries(learner_id=learner_id)
-
-
-# ==============================================================================
-# SECTION 8: SIMULATION COHORTS & ADAPTIVE BENCHMARK
-# ==============================================================================
-
-def simulate_learning_cohort(num_students: int = 5, num_sessions: int = 2, problems_per_session: int = 3, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Simulates cohort of students whose error propensity decays as targeted problems are solved."""
-    records = []
-    bugs = list(ALL_BUGS.keys())
-    for s_idx in range(num_students):
-        lid = f"SIM_{s_idx+1:02d}"
-        bug = random.choice(bugs)
-        prob_rate = 0.80
-        for sess in range(1, num_sessions + 1):
-            sid = f"SESS_{sess:02d}"
-            for p_idx in range(1, problems_per_session + 1):
-                p = generate_targeted_problem(bug, difficulty=1)
-                exhibits = (random.random() < prob_rate)
-                if exhibits:
-                    ans = p["bug_answers"].get(bug, "1/5")
-                    corr, pred, conf = 0, bug, 0.90
-                    prob_rate = max(0.10, prob_rate * 0.70)
-                else:
-                    ans, corr, pred, conf = p["correct_answer"], 1, None, 1.0
-
-                log_attempt_db(lid, sid, f"P_{sess}_{p_idx}", bug, ans, corr, pred, conf, db_path=db_path)
-                records.append({"learner_id": lid, "session_id": sid, "correct": corr})
-    return records
 
 
 # ==============================================================================

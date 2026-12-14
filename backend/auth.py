@@ -1,14 +1,16 @@
 """Supabase sign-in for the tutor.
 
 The browser signs in with Supabase Auth (see "UI and UX/auth.js") and sends its access token as
-``Authorization: Bearer <token>`` on API calls. The tutor routes listed in PROTECTED_PREFIXES only run
-for a signed-in user: the token is checked with Supabase's ``/auth/v1/user`` endpoint and the answer
-is cached for a minute, so the model can't be used without an account.
+``Authorization: Bearer <token>`` on API calls. Every ``/api/`` route except those in PUBLIC_API_PATHS
+runs only for a signed-in user: the token is checked with Supabase's ``/auth/v1/user`` endpoint and the
+answer is cached for a minute. The learner a request acts for is always the verified user, never an id
+sent by the browser. Admin routes (ADMIN_PATHS in backend/security/middleware.py) use ADMIN_TOKEN instead.
 
 Environment:
 SUPABASE_URL              Project URL (defaults to this project's Supabase project).
 SUPABASE_PUBLISHABLE_KEY  Public client key. Safe to expose: Row Level Security protects the data.
-AUTH_REQUIRED             "0" turns the sign-in check off (tests, offline development). Default "1".
+AUTH_REQUIRED             "0" turns the sign-in check off for offline development: each browser then gets an
+                          anonymous learner id in a signed cookie. Refused when APP_ENV=production.
 """
 
 from __future__ import annotations
@@ -24,19 +26,17 @@ import requests
 DEFAULT_SUPABASE_URL = "https://elqvhkhtoucovwdnjylp.supabase.co"
 DEFAULT_PUBLISHABLE_KEY = "sb_publishable_3Vz1SUNeQ1ddZlEetiCCqA_hf5QpN1_"
 
-# API routes that run the model or record learner work; everything else stays public.
-PROTECTED_PREFIXES = (
-    "/api/tutor",
-    "/api/llm/answer",
-    "/api/humex/chat",  # /api/humex/health stays public so the page can show the model status
-    "/api/humex/feedback",
-    "/api/humex/tts",  # spends ElevenLabs credits; /api/humex/voice-health stays public
-    "/api/llm/feedback",
-    "/api/practice/",
-    "/api/python/debug",
-    "/api/diagnose",
-    "/api/model/wake",  # starting the GPU costs money, so only for signed-in learners
-)
+# The only API routes that run without a signed-in learner. They expose no learner data.
+PUBLIC_API_PATHS = frozenset({
+    "/api/health",
+    "/api/ready",
+    "/api/backend-status",
+    "/api/indic/languages",
+    "/api/humex/health",  # so the page can show the model status
+    "/api/humex/voice-health",  # says whether the studio voice is set up; /api/humex/tts needs sign-in
+    "/api/practice/catalog",
+    "/api/problems/base",
+})
 
 _CACHE_SECONDS = 60
 _cache: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
@@ -56,7 +56,17 @@ def auth_required() -> bool:
 
 
 def is_protected(path: str) -> bool:
-    return any(path.startswith(prefix) for prefix in PROTECTED_PREFIXES)
+    """True for API routes that need a signed-in learner (admin routes are checked separately)."""
+    from backend.security.middleware import ADMIN_PATHS
+
+    return path.startswith("/api/") and path not in PUBLIC_API_PATHS and path not in ADMIN_PATHS
+
+
+def check_deployment_config() -> None:
+    """Refuse to start a production server with sign-in switched off."""
+    production = os.getenv("APP_ENV", "development").strip().lower() == "production"
+    if production and not auth_required():
+        raise RuntimeError("AUTH_REQUIRED=0 is not allowed when APP_ENV=production.")
 
 
 def bearer_token(header: Optional[str]) -> Optional[str]:

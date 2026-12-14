@@ -40,11 +40,12 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def model_only() -> bool:
-    """True unless LLM_ONLY_MODEL is explicitly turned off.
+def llm_only() -> bool:
+    """True unless LLM_ONLY_MODEL is explicitly turned off ("0", "false", "no" or "off").
 
-    In model-only mode every learner-facing word comes from the fine-tuned model; if it
-    cannot be reached the API answers 503 instead of substituting canned text.
+    The one place that reads LLM_ONLY_MODEL: every other module calls this. In model-only mode every
+    learner-facing word comes from the fine-tuned model; if it cannot be reached the API answers 503
+    instead of substituting canned text.
     """
     return os.getenv("LLM_ONLY_MODEL", "1").strip().lower() not in {"0", "false", "no", "off"}
 
@@ -157,7 +158,7 @@ class LLMEngine:
         if not agents_pipeline_enabled():
             return False
         try:
-            return model_only() or self._agent_pipeline().client.configured
+            return llm_only() or self._agent_pipeline().client.configured
         except Exception:
             return False
 
@@ -205,7 +206,7 @@ class LLMEngine:
                 active_mode = f"ECC Enterprise Provider ({os.getenv('LLM_PROVIDER')})"
             elif self._model:
                 active_mode = "PEFT Adapter (Gemma-4B)"
-            model_name = remote_status.get("model") if is_remote_ready else self.adapter_source
+            model_name = (remote_status or {}).get("model") if is_remote_ready else self.adapter_source
             error = self.error or dep_error
             remote = {"reachable": is_remote_ready} if self.remote_backend_url else None
             configured = (self.adapter_dir / "adapter_config.json").exists() or bool(self.remote_backend_url)
@@ -227,7 +228,7 @@ class LLMEngine:
             "ecc_provider": os.getenv("LLM_PROVIDER"),
             "remoteBackend": remote,
             "error": error,
-            "modelOnly": model_only(),
+            "modelOnly": llm_only(),
             "modelState": model_state,
         }
 
@@ -350,13 +351,13 @@ class LLMEngine:
                     data["sample_id"] = sample_id
                     data["status"] = "success"
                     return data
-            elif resp.status_code == 503 and model_only():
+            elif resp.status_code == 503 and llm_only():
                 return resp.json()
             else:
                 self.error = f"Remote LLM at {url} returned HTTP {resp.status_code}: {resp.text[:200]}"
         except Exception as exc:
             self.error = f"Remote LLM connection to {url} failed: {exc}"
-            if model_only():
+            if llm_only():
                 return {
                     "answer": (
                         "### Remote LLM Backend Unavailable\n\n"
@@ -557,7 +558,7 @@ class LLMEngine:
 
         # 4. Do not present deterministic output as the user's model when
         # model-only mode is requested.
-        if model_only():
+        if llm_only():
             reason = self.error or "The configured adapter could not be loaded."
             return {
                 "answer": (
@@ -965,8 +966,9 @@ class LLMEngine:
 
         return sample_id
 
-    def update_sample_feedback(self, sample_id: str, feedback: str, notes: Optional[str] = None) -> bool:
-        """Updates feedback rating (helpful/unhelpful) on a logged sample."""
+    def update_sample_feedback(self, sample_id: str, feedback: str, notes: Optional[str] = None,
+                               learner_id: Optional[str] = None) -> bool:
+        """Updates feedback rating (helpful/unhelpful) on a logged sample; with learner_id, only on their own."""
         if not TRAINING_DATASET_PATH.exists():
             return False
 
@@ -978,7 +980,7 @@ class LLMEngine:
                     if not line.strip():
                         continue
                     rec = json.loads(line)
-                    if rec.get("id") == sample_id:
+                    if rec.get("id") == sample_id and (learner_id is None or rec.get("learner_id") == learner_id):
                         rec["feedback"] = feedback
                         if notes:
                             rec["feedback_notes"] = notes

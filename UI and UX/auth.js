@@ -1,7 +1,7 @@
 /* Sikora AI - Supabase sign-in shared by index.html and login.html.
  *
  * Needs (loaded before this file):
- *   https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js
+ *   /vendor/supabase-js-2.118.0.umd.js (self-hosted, pinned with an integrity hash)
  *   /config.js   -> window.SUPABASE_CONFIG = { url, key }  (public project URL + publishable key)
  *
  * Exposes window.tutorAuth with the client, session helpers, an authenticated fetch for the Flask API,
@@ -11,6 +11,10 @@
   'use strict';
 
   const cfg = window.SUPABASE_CONFIG || {};
+  if (cfg.authRequired === false) {
+    // Offline development (AUTH_REQUIRED=0): the server gives this browser an anonymous learner id.
+    return;
+  }
   if (!window.supabase || !cfg.url || !cfg.key) {
     console.error('Supabase is not configured: check /config.js and the supabase-js script tag.');
     return;
@@ -61,21 +65,8 @@
   }
 
   // ---- saving the learner's work -------------------------------------------------------
-  async function saveSession(entry) {
-    const { data, error } = await client.from('tutor_sessions').insert({
-      question: entry.question,
-      subject: entry.subject,
-      misconception: entry.misconception || null,
-      result: entry.result || null,
-      sample_id: entry.sample_id || null,
-    }).select('id').single();
-    if (error) {
-      console.warn('Could not save this question:', error.message);
-      return null;
-    }
-    return data.id;
-  }
-
+  // Sessions and graded practice are saved by the server after it checks the work (backend/api.py);
+  // the database no longer lets the browser write scores itself.
   async function recentSessions(limit = 8) {
     const { data, error } = await client.from('tutor_sessions')
       .select('id, question, subject, created_at').order('created_at', { ascending: false }).limit(limit);
@@ -84,18 +75,6 @@
       return [];
     }
     return data || [];
-  }
-
-  async function savePracticeAttempt(attempt) {
-    const { error } = await client.from('practice_attempts').insert({
-      session_id: attempt.session_id || null,
-      practice_id: attempt.practice_id,
-      set_id: attempt.set_id || null,
-      misconception: attempt.misconception || null,
-      answer: (attempt.answer || '').slice(0, 4000),
-      correct: Boolean(attempt.correct),
-    });
-    if (error) console.warn('Could not save this practice answer:', error.message);
   }
 
   async function saveFeedback(sessionId, rating) {
@@ -109,6 +88,6 @@
 
   window.tutorAuth = {
     client, session, requireUser, apiFetch, signOut, profile,
-    saveSession, recentSessions, savePracticeAttempt, saveFeedback,
+    recentSessions, saveFeedback,
   };
 })();
