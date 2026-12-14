@@ -1,0 +1,24 @@
+{
+  "base_model": "unsloth/gemma-4-E4B-it",
+  "recipe": "fresh LoRA, best eval checkpoint, early stopping, general replay",
+  "epochs_max": 1.0,
+  "epochs_done": 1.0,
+  "best_checkpoint": "D:\\train\\out\\retrain_outputs\\checkpoint-1900",
+  "learning_rate": 0.0001,
+  "lora_r": 16,
+  "max_seq": 1536,
+  "rows": {
+    "tutor": 1898,
+    "skills": 1138,
+    "verified": 341,
+    "learners": 0,
+    "python": 7079,
+    "extra": 1818,
+    "general": 4091,
+    "eval": 818
+  },
+  "train_loss": 0.6644,
+  "best_eval_loss": 0.6046,
+  "minutes": 470.8,
+  "finished_utc": "20261213-2052"
+}
