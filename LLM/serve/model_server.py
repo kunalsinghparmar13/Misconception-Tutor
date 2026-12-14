@@ -111,6 +111,7 @@ def _model_info(backend: Any) -> Dict[str, Any]:
     model = getattr(backend, "model", None)
     if model is None:
         return info
+    info["base_available"] = hasattr(model, "disable_adapter")  # "adapter": "base" = LoRA off for one request
     info["adapter"] = Path(str(getattr(backend, "path", ""))).name or None
     try:
         cached = _state.get("lora_layers")

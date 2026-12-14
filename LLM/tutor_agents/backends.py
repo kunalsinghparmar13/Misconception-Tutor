@@ -300,6 +300,9 @@ def _has_tokenizer(path: str) -> bool:
     return (Path(path) / "tokenizer_config.json").exists()
 
 
+BASE_ADAPTER = "base"  # request name that switches all LoRA adapters off for one reply (see _generate_with_guards)
+
+
 class _BaseBackend:
     name = "base"
 
@@ -381,7 +384,15 @@ class _BaseBackend:
     def _generate_with_guards(self, messages: List[Message], max_new_tokens: int, temperature: float,
                               opts: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> str:
         """Generate with the repeat guard; for Qwen with thinking on, think for at most ``LLM_THINK_BUDGET`` tokens,
-        then close </think> and write the answer with the full ``max_new_tokens``."""
+        then close </think> and write the answer with the full ``max_new_tokens``.
+
+        ``"adapter": "base"`` answers this one request with every LoRA switched off (the plain base model), for
+        base-vs-fine-tuned comparisons. The adapters come back on as soon as the request ends, so the app, which
+        never asks for "base", is not affected."""
+        if opts.get("adapter") == BASE_ADAPTER and hasattr(self.model, "disable_adapter"):  # type: ignore[attr-defined]
+            self._use_adapter(None)
+            with self.model.disable_adapter():  # type: ignore[attr-defined]
+                return self._guarded(messages, max_new_tokens, temperature, opts, extra, BASE_ADAPTER)
         active = self._use_adapter(opts.get("adapter"))
         try:
             return self._guarded(messages, max_new_tokens, temperature, opts, extra, active)

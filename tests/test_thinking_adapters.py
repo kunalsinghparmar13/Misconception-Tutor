@@ -15,3 +15,45 @@ def test_reviews_go_to_the_solver_adapter_unless_told_otherwise(monkeypatch):
     assert humex.review_adapter() == "solver"
     monkeypatch.setenv("HUMEX_REVIEW_ADAPTER", "main")
     assert humex.review_adapter() is None
+
+
+class _FakePeft:
+    """Records which adapter is active and whether the LoRA is switched off during generation."""
+
+    def __init__(self):
+        self.active, self.disabled, self.log = "default", False, []
+
+    def set_adapter(self, name):
+        self.active = name
+
+    def disable_adapter(self):
+        fake = self
+
+        class _Ctx:
+            def __enter__(self):
+                fake.disabled = True
+
+            def __exit__(self, *exc):
+                fake.disabled = False
+        return _Ctx()
+
+
+def _backend():
+    b = B._BaseBackend()
+    b.model, b.adapters = _FakePeft(), {"solver": "LLM/humex"}
+    b._guarded = lambda m, n, t, o, e, active: b.model.log.append((active, b.model.active, b.model.disabled)) or "ok"
+    return b
+
+
+def test_base_request_switches_lora_off_for_that_reply_only():
+    b = _backend()
+    assert b._generate_with_guards([], 10, 0.0, {"adapter": "base"}) == "ok"
+    assert b.model.log[-1] == ("base", "default", True)   # LoRA off while generating
+    assert b.model.disabled is False                       # and back on afterwards
+    b._generate_with_guards([], 10, 0.0, {"adapter": None})
+    assert b.model.log[-1] == ("default", "default", False)
+
+
+def test_base_never_counts_as_an_always_thinking_adapter(monkeypatch):
+    monkeypatch.setenv("LLM_THINKING_ADAPTERS", "solver")
+    assert B.BASE_ADAPTER not in B.always_thinking_adapters()
