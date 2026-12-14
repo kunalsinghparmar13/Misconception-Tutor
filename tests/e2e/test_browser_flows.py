@@ -49,7 +49,9 @@ def browser():
 @pytest.fixture()
 def page(browser, server):
     # bypass_csp only lets Playwright evaluate its own wait conditions; the app's CSP is tested elsewhere.
-    context = browser.new_context(viewport={"width": 1366, "height": 900}, bypass_csp=True)
+    # Reduced motion: the flows check data, and the progress view's count-up animation (ex/alive.js) can restart
+    # when the dashboard re-renders, which made the accuracy check flaky.
+    context = browser.new_context(viewport={"width": 1366, "height": 900}, bypass_csp=True, reduced_motion="reduce")
     pg = context.new_page()
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -109,7 +111,6 @@ def test_practice_lab_generates_and_grades(page):
     page.click("#practice-submit-btn")
     page.wait_for_function("document.querySelector('#practice-feedback-wrap').textContent.includes('Correct')")
     _open_view(page, "progress")
-    # The new progress view counts numbers up from 0 (ex/alive.js), so wait for the final value.
     page.wait_for_function("document.querySelector('#stat-accuracy').textContent.trim() === '50%'", timeout=5000)
     assert page.inner_text("#stat-accuracy").strip() == "50%"
     assert not page.errors

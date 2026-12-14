@@ -245,11 +245,8 @@ def test_api_diagnose_endpoint(client):
     assert "training_sample_id" in data
 
 
-def test_api_learner_profile_and_teacher_analytics(client):
-    r_profile = client.get("/api/learner/profile?learner_id=test_api_learner")
-    assert r_profile.status_code == 200
-    assert "masteries" in r_profile.json
-    assert "M1_add_across" in r_profile.json["masteries"]
+def test_learner_profile_route_is_gone_and_teacher_analytics_works(client):
+    assert client.get("/api/learner/profile").status_code == 404  # removed: no page used it
 
     r_analytics = client.get("/api/teacher/analytics")  # admin-only: open in development, token in production
     assert r_analytics.status_code == 200

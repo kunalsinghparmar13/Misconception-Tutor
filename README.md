@@ -272,7 +272,7 @@ Misconception-Tutor/
 │   ├── checkpoint-1083/     # Latest fine-tuned checkpoint (Loss: 0.1710)
 │   ├── checkpoint-1043/     # Fine-tuning checkpoint 1043
 │   ├── checkpoint-1003/     # Fine-tuning checkpoint 1003
-│   ├── checkpoint-923/      # Baseline checkpoint 923
+│   ├── checkpoint-*/        # Small config stubs of old runs; checkpoint-500 and -923 were archived (see LLM/MODELS.md)
 │   └── data/
 │       └── continuous_training_dataset.jsonl # Auto-collected training dataset
 ├── tests/

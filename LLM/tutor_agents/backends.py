@@ -23,6 +23,11 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+try:  # imported as tutor_agents.backends or as a top-level module from LLM/tutor_agents
+    from .shared_tokenizer import ensure_tokenizer
+except ImportError:  # pragma: no cover
+    from shared_tokenizer import ensure_tokenizer  # type: ignore[no-redef]
+
 Message = Dict[str, str]
 
 LLM_DIR = Path(__file__).resolve().parents[1]
@@ -449,6 +454,7 @@ class UnslothBackend(_BaseBackend):
 
         self.path = path or adapter_location()
         self.family = model_family(self.path)
+        ensure_tokenizer(self.path)  # adapters share one tokenizer.json per base model (see shared_tokenizer.py)
         require_cuda()
         # 4-bit keeps the 4B model on a small free GPU; LLM_LOAD_4BIT=0 loads 16-bit (needs ~10 GB, slightly better).
         self.model, tokenizer = FastModel.from_pretrained(
@@ -486,6 +492,7 @@ class PeftBackend(_BaseBackend):
 
         self.path = path or adapter_location()
         self.family = model_family(self.path)
+        ensure_tokenizer(self.path)
         token = os.getenv("HF_TOKEN") or None
         require_cuda()
         dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else (

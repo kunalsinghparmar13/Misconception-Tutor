@@ -16,3 +16,12 @@ docs
 .github
 *.md
 !README.md
+data/*.jsonl
+# Model folders: the container calls a model server (LLM_ONLY_MODEL=1, LLM_BACKEND_URL) and never loads adapters
+LLM/gemma-*
+LLM/humex*
+LLM/**/*.safetensors
+LLM/**/tokenizer.json
+LLM/train
+LLM/eval/*/sets
+requirements-train.txt

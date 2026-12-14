@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import re
 import sys
 import threading
@@ -31,9 +32,12 @@ from backend.tools import math_tool_executor, tool_registry  # noqa: E402
 
 LLM_DIR = ROOT / "LLM"
 DATA_DIR = ROOT / "data"
-TRAINING_DATA_DIR = Path(os.getenv("TUTOR_TRAINING_DIR") or (LLM_DIR / "data"))
+# Runtime data lives in data/ (git-ignored) so normal use never leaves the repo dirty. The copy tracked in
+# LLM/data/ is the seed history: it is copied once into data/ the first time the app starts.
+TRAINING_DATA_DIR = Path(os.getenv("TUTOR_TRAINING_DIR") or DATA_DIR)
 
 TRAINING_DATASET_PATH = TRAINING_DATA_DIR / "continuous_training_dataset.jsonl"
+LEGACY_DATASET_PATH = LLM_DIR / "data" / "continuous_training_dataset.jsonl"
 
 
 def _utcnow() -> datetime:
@@ -146,7 +150,10 @@ class LLMEngine:
         TRAINING_DATA_DIR.mkdir(parents=True, exist_ok=True)
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         if not TRAINING_DATASET_PATH.exists():
-            self._seed_initial_training_samples()
+            if LEGACY_DATASET_PATH.exists() and LEGACY_DATASET_PATH != TRAINING_DATASET_PATH:
+                shutil.copyfile(LEGACY_DATASET_PATH, TRAINING_DATASET_PATH)
+            else:
+                self._seed_initial_training_samples()
 
     def _agent_pipeline(self):
         from tutor_agents import get_pipeline
@@ -264,7 +271,7 @@ class LLMEngine:
                 self._tokenizer = AutoTokenizer.from_pretrained(
                     base_model_id,
                     token=hf_token,
-                    trust_remote_code=True,
+                    trust_remote_code=False,  # Gemma 4 is built into transformers; never run code from the model folder
                 )
 
                 # Load base model + adapter.
@@ -274,7 +281,7 @@ class LLMEngine:
                     device_map=os.getenv("LLM_DEVICE_MAP", "auto"),
                     torch_dtype="auto",
                     low_cpu_mem_usage=True,
-                    trust_remote_code=True,
+                    trust_remote_code=False,
                 )
 
                 self._model.eval()
@@ -973,24 +980,28 @@ class LLMEngine:
             return False
 
         with self._lock:
-            lines = []
+            lines: List[str] = []
             updated = False
             with open(TRAINING_DATASET_PATH, "r", encoding="utf-8") as f:
                 for line in f:
                     if not line.strip():
                         continue
-                    rec = json.loads(line)
+                    try:
+                        rec = json.loads(line)
+                    except json.JSONDecodeError:  # keep a damaged line as it is rather than fail every update
+                        lines.append(line.rstrip("\n"))
+                        continue
                     if rec.get("id") == sample_id and (learner_id is None or rec.get("learner_id") == learner_id):
                         rec["feedback"] = feedback
                         if notes:
                             rec["feedback_notes"] = notes
                         updated = True
-                    lines.append(rec)
+                        lines.append(json.dumps(rec, ensure_ascii=False))
+                    else:
+                        lines.append(line.rstrip("\n"))  # untouched records are kept byte for byte
 
             if updated:
-                with open(TRAINING_DATASET_PATH, "w", encoding="utf-8") as f:
-                    for rec in lines:
-                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                _atomic_write_lines(TRAINING_DATASET_PATH, lines)
             return updated
 
     def get_training_sample_count(self) -> int:
@@ -1069,9 +1080,23 @@ class LLMEngine:
                 "metadata": {"seeded": True},
             },
         ]
-        with open(TRAINING_DATASET_PATH, "w", encoding="utf-8") as f:
-            for s in seeds:
-                f.write(json.dumps(s, ensure_ascii=False) + "\n")
+        _atomic_write_lines(TRAINING_DATASET_PATH, [json.dumps(s, ensure_ascii=False) for s in seeds])
+
+
+def _atomic_write_lines(path: Path, lines: List[str]) -> None:
+    """Write a JSONL file so that a crash leaves either the old file or the new one, never a half-written file:
+    write a temporary file in the same folder, flush it to disk, then os.replace() it over the original."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            for line in lines:
+                f.write(line + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 # Global singleton instance

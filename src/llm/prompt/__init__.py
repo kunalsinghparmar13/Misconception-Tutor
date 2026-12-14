@@ -1,5 +1,6 @@
-from __future__ import annotations
 """Prompt module for prompt building and normalization."""
+
+from __future__ import annotations
 
 from llm.prompt.builder import (
     PromptBuilder,

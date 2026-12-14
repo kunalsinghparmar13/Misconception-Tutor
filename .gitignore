@@ -45,3 +45,11 @@ LLM/unsloth_compiled_cache/
 /logs/
 /start.ps1
 /keepalive.ps1
+
+# Restored at load time from the shared copy named in each folder's tokenizer.shared.json
+LLM/tokenizer.json
+LLM/gemma-v3/tokenizer.json
+LLM/humex-v6/tokenizer.json
+
+# Runtime data written by the app (training dataset collected from use, local DB)
+data/*.jsonl

@@ -1143,28 +1143,6 @@ def compute_bug_rates(learner_id: str, db_path: Optional[str] = None) -> Dict[st
     return result
 
 
-def compute_belief_scores(learner_id: str, db_path: Optional[str] = None) -> Dict[str, float]:
-    """Computes exponential smoothing belief scores: belief = 0.7 * belief + 0.3 * exhibited."""
-    init_db(db_path)
-    conn = get_connection(db_path)
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT target_misc, predicted_misc FROM attempts WHERE learner_id = ? ORDER BY id ASC;
-    """, (learner_id,))
-    rows = cursor.fetchall()
-    conn.close()
-
-    beliefs: Dict[str, float] = {}
-    for r in rows:
-        target, pred = r["target_misc"], r["predicted_misc"]
-        if not target:
-            continue
-        current = beliefs.get(target, 0.5)
-        exhibited = 1.0 if pred == target else 0.0
-        beliefs[target] = round(0.7 * current + 0.3 * exhibited, 4)
-    return beliefs
-
-
 def get_teacher_heatmap_data(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """Aggregates cohort data for teacher dashboard."""
     init_db(db_path)
