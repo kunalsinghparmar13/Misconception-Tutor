@@ -11,8 +11,9 @@ privately and offline.
 | Folder | Base | Role | Status |
 |---|---|---|---|
 | `LLM/` | Gemma 4 E4B-it, QLoRA 4-bit, r 16 | main tutor, v1 | live; **overfitted** (below) |
-| `LLM/gemma-v2/` | same | main tutor, retrained | passed the gate; loaded as `v2` |
-| `LLM/humex/` | Qwen3.5-4B, LoRA r 32 | Humo's solver and reviewer, v4 | live, as `solver` |
+| `LLM/gemma-v2/` | same | main tutor, retrained | **live** (main adapter on port 8001); 51.1% on the 400-question benchmark |
+| `LLM/humex/` | Qwen3.5-4B, LoRA r 32 | Humo's solver and reviewer, v4 | fallback, loaded as `solver4`; 54.2% with thinking |
+| `LLM/humex-solver-v5/` | same, continued from v4 | Humo's solver, reviewer and code writer, v5 (trained on the PC, not in git) | **live, as `solver`**, always thinking; 57.9% |
 | `LLM/humex-v6/` | same | Humo's coach voice, v6 | live for short coaching replies only |
 
 ## Training history, including what went wrong

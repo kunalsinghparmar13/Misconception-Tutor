@@ -270,8 +270,8 @@ def review_thinking() -> Optional[bool]:
 
 
 def review_adapter() -> Optional[str]:
-    """Which adapter on the Humex server reviews Humo's replies. Default "solver" (v4, which reasons better than v6
-    and always thinks on the PC, LLM_THINKING_ADAPTERS). HUMEX_REVIEW_ADAPTER overrides it; set it to "main" for the
+    """Which adapter on the Humex server reviews Humo's replies. Default "solver" (v5 on the PC, v4 before it; it reasons
+    better than v6 and always thinks, LLM_THINKING_ADAPTERS). HUMEX_REVIEW_ADAPTER overrides it; set it to "main" for the
     server's main adapter (v6). A server that has not loaded "solver" answers with its main adapter anyway."""
     value = os.getenv("HUMEX_REVIEW_ADAPTER", "solver").strip()
     return None if value.lower() in {"", "main", "default"} else value
