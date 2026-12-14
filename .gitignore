@@ -38,3 +38,10 @@ LLM/eval/judgebench/*.log
 LLM/data/v4/
 LLM/data/v4_src/
 LLM/data/train_data_v4.zip
+
+# Made on the home PC; never commit (pushed by mistake on 14 Dec 2026, removed again)
+unsloth_compiled_cache/
+LLM/unsloth_compiled_cache/
+/logs/
+/start.ps1
+/keepalive.ps1
