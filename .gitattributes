@@ -3,3 +3,7 @@ LLM/**/*.pt filter=lfs diff=lfs merge=lfs -text
 LLM/**/*.pth filter=lfs diff=lfs merge=lfs -text
 LLM/**/*.bin filter=lfs diff=lfs merge=lfs -text
 LLM/adapter_model.safetensors filter=lfs diff=lfs merge=lfs -text
+
+# Tokenizer files are checked by SHA-256 (LLM/tutor_agents/shared_tokenizer.py): never convert their line endings
+LLM/**/tokenizer.json -text
+LLM/**/tokenizer.shared.json -text

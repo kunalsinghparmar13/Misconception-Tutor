@@ -29,23 +29,31 @@
       const r = card.getBoundingClientRect(); card.style.setProperty('--mx', e.clientX - r.left + 'px'); card.style.setProperty('--my', e.clientY - r.top + 'px');
     }, { passive: true });
   }
-  // headline letters drop into place, with the last word arriving on a bent path
-  if (!calm) {
+  // headline letters drop into place, with the last word arriving on a bent path. The heading is rebuilt when the
+  // interface language changes (ex/i18n.js); Indian scripts drop in word by word, because splitting their letters
+  // into separate spans breaks how the letters join.
+  const headlines = [...document.querySelectorAll('.chapter h1 span,.chapter h1 em')];
+  headlines.forEach(line => { line.dataset.en = line.textContent; });
+  const drawHeadlines = () => {
     let i = 0;
-    document.querySelectorAll('.chapter h1 span,.chapter h1 em').forEach(line => {
-      const text = line.textContent; line.setAttribute('aria-label', text); line.textContent = '';
+    const tr = s => (window.sikoraI18n ? window.sikoraI18n.t(s) : s);
+    headlines.forEach(line => {
+      const text = tr(line.dataset.en), latin = /^[\x00-\x7F]*$/.test(text);
+      line.setAttribute('aria-label', text); line.textContent = '';
       text.split(' ').forEach((word, w) => {
         const bend = line.tagName === 'EM', group = document.createElement('b'); group.className = 'word'; group.ariaHidden = 'true';
         if (w) line.append(' ');
-        for (const c of word) {
+        for (const c of latin ? word : [word]) {
           const s = document.createElement('span'); s.className = 'ch'; s.textContent = c; group.append(s);
-          s.animate([{ opacity: 0, transform: `translate(${bend ? 26 : 0}px, .5em) rotate(${bend ? 14 : 0}deg)` }, { opacity: 1, transform: 'none' }],
-            { duration: 700, delay: 80 + i++ * 32, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'backwards' });
+          if (!calm) s.animate([{ opacity: 0, transform: `translate(${bend ? 26 : 0}px, .5em) rotate(${bend ? 14 : 0}deg)` }, { opacity: 1, transform: 'none' }],
+            { duration: 700, delay: 80 + i++ * (latin ? 32 : 120), easing: 'cubic-bezier(.23,1,.32,1)', fill: 'backwards' });
         }
         line.append(group);
       });
     });
-  }
+  };
+  if (!calm) drawHeadlines();
+  addEventListener('sikora:lang', drawHeadlines);
 
   // Signature: the relay mirrors the real state chips of the four tutor agents as the answer streams in.
   const results = document.getElementById('llm-response') || document.querySelector('.t-results');
