@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -57,9 +56,6 @@ def unfenced_python(text: str) -> Optional[str]:
             break
     return best
 
-
-def strip_code_blocks(text: str) -> str:
-    return _FENCE.sub("", text).strip()
 
 
 def _heading_regex(aliases: Sequence[str]) -> str:
@@ -127,21 +123,6 @@ def find_field(text: str, labels: Sequence[str]) -> Optional[str]:
     value = m.group(1).strip().strip("*_`").strip()
     return value or None
 
-
-def parse_json_loose(text: str) -> Optional[object]:
-    """Parse JSON that may be wrapped in prose or a code fence."""
-    candidates = [text]
-    for _, code in extract_code_blocks(text):
-        candidates.append(code)
-    m = re.search(r"(\{.*\}|\[.*\])", text, re.DOTALL)
-    if m:
-        candidates.append(m.group(1))
-    for cand in candidates:
-        try:
-            return json.loads(cand)
-        except (ValueError, TypeError):
-            continue
-    return None
 
 
 _PROBLEM_SPLIT = re.compile(

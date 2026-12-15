@@ -250,9 +250,6 @@ class SolverAgent(Agent):
 
 
 # ------------------------------------------------------------------------------ agent 3
-def _text_key(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").lower()).strip()
-
 
 def practice_key(item: "PracticeItem") -> str:
     """What makes two practice items 'the same exercise' (maths: the numbers and operators; code: the code)."""

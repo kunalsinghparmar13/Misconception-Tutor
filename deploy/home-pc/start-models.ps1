@@ -125,10 +125,12 @@ function Wait-Ready($Port, $Title) {
 # gemma-v2 passed the benchmark gate (41.1% -> 51.1% on 400 questions, 0% looping replies), so it is the main adapter.
 # The old v1 adapter stays loaded as "v1" ("adapter": "v1" per request) for comparison and a quick rollback.
 $gemmaExtra = "v1=LLM"
-# gemma-v3 loads beside v2 (as "v3") so it can be benchmarked; v2 stays main until v3 passes the gate.
-if (Test-Path (Join-Path $Root "LLM\gemma-v3\adapter_model.safetensors")) { $gemmaExtra += ",v3=LLM\gemma-v3" }
-# Adapters made by train-on-pc.ps1 load as extras too, so they can be benchmarked before anything routes to them.
-if (Test-Path (Join-Path $Root "LLM\gemma-v4\adapter_model.safetensors")) { $gemmaExtra += ",v4=LLM\gemma-v4" }
+# Adapters that failed the gate (gemma-v3, gemma-v4, humex-debugger, humex-debugger-v2) are never routed to, so they
+# load only for benchmarking: set SIKORA_LOAD_CANDIDATES=1 before running this script. Otherwise they stay on disk
+# and use no GPU memory.
+$loadCandidates = $env:SIKORA_LOAD_CANDIDATES -eq "1"
+if ($loadCandidates -and (Test-Path (Join-Path $Root "LLM\gemma-v3\adapter_model.safetensors"))) { $gemmaExtra += ",v3=LLM\gemma-v3" }
+if ($loadCandidates -and (Test-Path (Join-Path $Root "LLM\gemma-v4\adapter_model.safetensors"))) { $gemmaExtra += ",v4=LLM\gemma-v4" }
 Start-Model "Gemma main tutor" "LLM\gemma-v2" 8001 "misconception-tutor-gemma4-e4b" $tokens.GEMMA_TOKEN $gemmaExtra "gemma.log"
 Wait-Ready 8001 "Gemma"
 # v6 is Humo's coach voice; "solver" is loaded next to it on the same base for reasoning, reviewing and code
@@ -138,15 +140,15 @@ Wait-Ready 8001 "Gemma"
 # Both always think before they answer (LLM_THINKING_ADAPTERS): thinking is worth +8-10 points.
 # Humo's spoken coach (v6, the main adapter) does not, so spoken replies stay fast.
 # "debugger" (tracing code, finding the bug line, the first wrong maths step) is a separate adapter trained from a
-# copy of v4, so v4 itself never changes. It loads whenever its folder exists, but the app only sends work to it
-# after it passes the gate (until then nothing routes to "debugger").
+# copy of v4, so v4 itself never changes. Nothing routes to "debugger" until it passes the gate, so it loads only
+# with SIKORA_LOAD_CANDIDATES=1.
 if (Test-Path (Join-Path $Root "LLM\humex-solver-v5\adapter_model.safetensors")) {
     $humexExtra = "solver=LLM\humex-solver-v5,solver4=LLM\humex"
 } else {
     $humexExtra = "solver=LLM\humex"
 }
-if (Test-Path (Join-Path $Root "LLM\humex-debugger\adapter_model.safetensors")) { $humexExtra += ",debugger=LLM\humex-debugger" }
-if (Test-Path (Join-Path $Root "LLM\humex-debugger-v2\adapter_model.safetensors")) { $humexExtra += ",debugger2=LLM\humex-debugger-v2" }
+if ($loadCandidates -and (Test-Path (Join-Path $Root "LLM\humex-debugger\adapter_model.safetensors"))) { $humexExtra += ",debugger=LLM\humex-debugger" }
+if ($loadCandidates -and (Test-Path (Join-Path $Root "LLM\humex-debugger-v2\adapter_model.safetensors"))) { $humexExtra += ",debugger2=LLM\humex-debugger-v2" }
 Start-Model "Humex Humo" "LLM\humex-v6" 8002 "humex-qwen35-4b" $tokens.HUMEX_TOKEN $humexExtra "humex.log" "solver,solver4"
 Wait-Ready 8002 "Humex"
 

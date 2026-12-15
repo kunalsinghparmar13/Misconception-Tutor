@@ -187,7 +187,7 @@ def index():
     return send_from_directory(UI_DIR, "index.html")
 
 
-@app.get("/<any('code.html','code.css','code.js','workspace-switch.js','workspace-switch.css','party-m.glb','party-m-portrait.png','pixel-hand.png'):asset>")
+@app.get("/<any('code.html','code.css','code.js','workspace-switch.js','workspace-switch.css','party-m.glb','party-m-portrait.png'):asset>")
 def workspace_asset(asset):
     return send_from_directory(UI_DIR, asset)
 
@@ -243,11 +243,6 @@ def app_script():
 def experience_asset(asset):
     """Styles and scripts of the interface (design system, 3D scenes, motion)."""
     return send_from_directory(UI_DIR / "ex", asset)
-
-
-@app.get("/study-hero.jpg")
-def study_hero():
-    return send_from_directory(UI_DIR, "study-hero.jpg")
 
 
 @app.get("/tutor.css")

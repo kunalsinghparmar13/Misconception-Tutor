@@ -91,3 +91,15 @@ def test_particle_data_loads_on_demand_and_is_skipped_for_save_data():
     mind = (ROOT / "UI and UX" / "ex" / "mind.js").read_text(encoding="utf-8")
     assert "from './mind-data.js'" not in mind and "import('./mind-data.js')" in mind
     assert "saveData" in mind
+
+
+def test_removed_images_are_gone_and_not_routed(web):
+    for path in ("/study-hero.jpg", "/pixel-hand.png"):
+        assert web.get(path).status_code == 404, path
+
+
+def test_rejected_adapters_load_only_when_benchmarking():
+    script = (ROOT / "deploy" / "home-pc" / "start-models.ps1").read_text(encoding="utf-8")
+    for folder in ("gemma-v3", "gemma-v4", "humex-debugger", "humex-debugger-v2"):
+        lines = [ln for ln in script.splitlines() if f"LLM\\{folder}\\" in ln and "+=" in ln]
+        assert lines and all("$loadCandidates" in ln for ln in lines), folder

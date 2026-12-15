@@ -70,17 +70,6 @@ class PythonCodeDebugger:
             return True
         return bool(line[:1].isspace() and not stripped.lower().startswith(self._QUESTION_PREFIXES))
 
-    def extract_code(self, text: str) -> str:
-        """Extracts code blocks from markdown (```python ... ```) or extracts contiguous code lines."""
-        code, _, _ = self.split_input(text)
-        clean_text = code.strip()
-        try:
-            ast.parse(clean_text)
-            return clean_text
-        except SyntaxError:
-            pass
-
-        return clean_text
 
     def analyze_and_explain(self, user_input: str) -> Tuple[str, Dict[str, Any]]:
         """
