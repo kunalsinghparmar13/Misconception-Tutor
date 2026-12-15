@@ -454,11 +454,12 @@ class _BaseBackend:
         print(f"[gen] {self.last_stats}", flush=True)
         if gemma_think:
             # Gemma's thought markers are special tokens: cut on them before special tokens are dropped.
-            close = tok.convert_tokens_to_ids("<channel|>")
+            vocab = getattr(tok, "tokenizer", tok)   # Gemma 4 loads a processor that wraps the tokenizer
+            close = vocab.convert_tokens_to_ids("<channel|>")
             ids = new.tolist()
             if close in ids:
                 ids = ids[len(ids) - ids[::-1].index(close):]
-            elif tok.convert_tokens_to_ids("<|channel>") in ids:
+            elif vocab.convert_tokens_to_ids("<|channel>") in ids:
                 return ""
             return tok.decode(ids, skip_special_tokens=True).strip()
         # Keep special tokens out, but <think> tags are normal text for Qwen and are stripped in generate().
