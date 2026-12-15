@@ -10,7 +10,8 @@ services:
       # Model server (see docs/DEPLOY_FREE.md). Put these in a .env file next to this one.
       - LLM_BACKEND_URL=${LLM_BACKEND_URL:-}
       - LLM_BACKEND_TOKEN=${LLM_BACKEND_TOKEN:-}
-      - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      # Required: the image runs with APP_ENV=production, which refuses to start without a 16+ character token.
+      - ADMIN_TOKEN=${ADMIN_TOKEN:?set ADMIN_TOKEN (16+ characters) in .env}
       - TUTOR_DB_PATH=/app/data/tutor.db
     volumes:
       - ./data:/app/data

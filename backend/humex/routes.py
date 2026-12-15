@@ -37,7 +37,8 @@ def parse_request(body: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optio
         return None, (jsonify({"error": "Say or type a message first."}), 400)
     language = sanitize_input_text(str(body.get("language", "en")), max_length=8).lower().split("-")[0] or "en"
     history: List[Dict[str, str]] = []
-    raw_history = body.get("history") if isinstance(body.get("history"), list) else []
+    raw = body.get("history")
+    raw_history: List[Any] = raw if isinstance(raw, list) else []
     for turn in raw_history[-settings.max_history_turns:]:
         if not isinstance(turn, dict):
             continue
