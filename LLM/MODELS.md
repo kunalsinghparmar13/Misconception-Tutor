@@ -100,17 +100,21 @@ SE is the paired standard error, and a gap under about 2 SE is treated as a tie.
 
 **Gemma 4 E4B: base vs gemma-v2 (live)**
 
-| Test | Base | gemma-v2 | Base − tuned (SE) |
-|---|---|---|---|
-| 400 benchmark | **60.4%** | 50.5% | +9.8 (2.9) |
-| Hard holdout | 73.7% | 73.3% | +0.3 (2.0) — tie |
-| Fresh: MalruleLib solve | **75.3%** | 57.3% | +18.0 (4.1) |
-| Fresh: MalruleLib predict-student | **63.3%** | 28.7% | +34.7 (4.4) |
-| Fresh: PyMETA error type | **54.0%** | 44.3% | +9.7 (2.1) |
-| Fresh overall | **61.7%** | 43.7% | +18.0 (1.9) |
-| Coaching rows (hard holdout) | 36.2% | **52.3%** | |
-| Answer leaks, coaching (of 130) | 8 | **0** | |
-| Median seconds per answer (fresh) | 41.3 | **2.0** | |
+| Test | Base | gemma-v2 | Base − tuned (SE) | gemma-v2 + thinking | Base − thinking (SE) |
+|---|---|---|---|---|---|
+| 400 benchmark | **60.4%** | 50.5% | +9.8 (2.9) | — | |
+| Hard holdout | 73.7% | 73.3% | +0.3 (2.0) — tie | — | |
+| Fresh: MalruleLib solve | **75.3%** | 57.3% | +18.0 (4.1) | 67.3% | +8.0 (3.5) |
+| Fresh: MalruleLib predict-student | **63.3%** | 28.7% | +34.7 (4.4) | 61.3% | +2.0 (3.2) — tie |
+| Fresh: PyMETA error type | **54.0%** | 44.3% | +9.7 (2.1) | 53.7% | +0.3 (3.0) — tie |
+| Fresh overall | **61.7%** | 43.7% | +18.0 (1.9) | 59.0% | +2.7 (1.9) — tie |
+| Coaching rows (hard holdout) | 36.2% | **52.3%** | | — | |
+| Answer leaks, coaching (of 130) | 8 | **0** | | — | |
+| Median seconds per answer (fresh) | 41.3 | **2.0** | | 56.6 | |
+
+gemma-v2 + thinking (16 Dec 2026) is the same adapter with `enable_thinking` on. Thinking adds +15.3 points
+(SE 2.0) on the fresh test, most of it on predict-student (+32.7). It brings gemma-v2 level with base Gemma on
+predict-student and PyMETA, but base stays ahead on solving, and answers take about 57 s instead of 2 s.
 
 **Qwen3.5-4B, thinking on: base vs solver v5 (live)**
 
@@ -140,6 +144,9 @@ SE is the paired standard error, and a gap under about 2 SE is treated as a tie.
 - On **tutor behaviour**, the fine-tunes clearly win: humex-v6 coaches far better than base Qwen (89% vs 64%) and
   leaks less (0 vs 9 drafts in the hint-leak test, 3 vs 5 coaching rows); gemma-v2 coaches better than base Gemma and leaks none, against 8.
 - **Speed**: the fine-tunes answer 2–20× faster, which matters for a live tutor.
+- **Thinking recovers most of gemma-v2's loss**: with thinking on it scores 59.0% on the fresh test, against
+  43.7% without and 61.7% for base Gemma. The reasoning was not lost in training, only skipped; the cost is
+  speed (median 57 s), so live chat keeps thinking off.
 - Honest summary: the fine-tuning bought behaviour and speed, not reasoning. The live routing is unchanged;
   switching exact solving to a base model with thinking is an open option, not a decision.
 

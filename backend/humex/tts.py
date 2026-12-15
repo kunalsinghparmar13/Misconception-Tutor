@@ -6,7 +6,7 @@
 The ElevenLabs key stays on the server: the page never sees it. Set these environment variables:
 
     ELEVENLABS_API_KEY          required. Without it /tts answers 503 and the page uses the browser's voice.
-    ELEVENLABS_VOICE_ID         the Humex voice (default: the "indian male" voice designed for Humex).
+    ELEVENLABS_VOICE_ID         the Humex voice (default: "Mayur - Clear Indian English Narrator", from the ElevenLabs library).
     ELEVENLABS_MODEL_FAST       short replies, lowest latency (default eleven_flash_v2_5).
     ELEVENLABS_MODEL_QUALITY    long explanations (default eleven_multilingual_v2).
     HUMEX_TTS_MAX_CONCURRENT    speech requests running at once (default 3).
@@ -28,7 +28,7 @@ from backend.humex.config import _env
 from backend.humex.routes import humex_bp
 from backend.security.sanitizer import sanitize_input_text
 
-DEFAULT_VOICE_ID = "xYrzvVxKzmi8tHE033eG"      # "indian male", designed in ElevenLabs for Humex
+DEFAULT_VOICE_ID = "9IAi5SvX5bAamiDIdLdI"      # "Mayur - Clear Indian English Narrator" (ElevenLabs library); the earlier designed voice was xYrzvVxKzmi8tHE033eG
 DEFAULT_MODELS = {"fast": "eleven_flash_v2_5", "quality": "eleven_multilingual_v2"}
 OUTPUT_FORMAT = "mp3_44100_64"                  # small and fast to decode; the voice is speech, not music
 MAX_CHARS = 1000

@@ -134,7 +134,7 @@ spoken by the browser instead. The server log has the reason.
 | Variable | Default | Meaning |
 |---|---|---|
 | `ELEVENLABS_API_KEY` | unset | required; without it `/api/humex/tts` answers 503 and the page uses the browser voice |
-| `ELEVENLABS_VOICE_ID` | the saved "indian male" voice | the ElevenLabs voice to speak with |
+| `ELEVENLABS_VOICE_ID` | "Mayur - Clear Indian English Narrator" (`9IAi5SvX5bAamiDIdLdI`); the earlier designed "indian male" voice is `xYrzvVxKzmi8tHE033eG` | the ElevenLabs voice to speak with. A library voice must be in your ElevenLabs account (Voices > My Voices) for the API key to use it |
 | `ELEVENLABS_MODEL_FAST` | `eleven_flash_v2_5` | short replies (300 characters or fewer): quickest start |
 | `ELEVENLABS_MODEL_QUALITY` | `eleven_multilingual_v2` | longer replies, and anything where steadiness matters more than speed |
 | `ELEVENLABS_STABILITY` / `_SIMILARITY` / `_STYLE` / `_SPEED` | `0.5` / `0.8` / `0.15` / `1.0` | voice settings |
