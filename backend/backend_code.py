@@ -149,19 +149,35 @@ BUGS_DIV: Dict[str, Callable[[int, int, int, int], Tuple[int, int]]] = {
 ALL_BUGS = {**BUGS_ADD, **BUGS_DIV}
 
 
-def match_bug(operation: str, a: int, b: int, c: int, d: int, student: Optional[Fraction]) -> Optional[str]:
-    """The buggy rule that produces exactly ``student`` for this problem, or None."""
+def match_bugs(operation: str, a: int, b: int, c: int, d: int, student: Optional[Fraction]) -> List[str]:
+    """Every buggy rule that produces exactly ``student`` for this problem. More than one means the answer alone
+    cannot tell them apart (1/2 + 1/3 = 2/6 fits both M2 and M3), so a diagnosis must not pick one with certainty."""
     if student is None:
-        return None
+        return []
     rules = BUGS_ADD if operation == "fraction_add" else BUGS_DIV
+    hits = []
     for bug_id, rule in rules.items():
         try:
             top, bot = rule(a, b, c, d)
         except (ArithmeticError, ValueError):
             continue
         if bot != 0 and Fraction(top, bot) == student:
-            return bug_id
-    return None
+            hits.append(bug_id)
+    return hits
+
+
+def match_bug(operation: str, a: int, b: int, c: int, d: int, student: Optional[Fraction]) -> Optional[str]:
+    """The first buggy rule that produces exactly ``student`` for this problem, or None (see match_bugs)."""
+    hits = match_bugs(operation, a, b, c, d, student)
+    return hits[0] if hits else None
+
+
+def bug_confidence(correct: bool, candidates: List[str]) -> float:
+    """1.0 when correct; 0.95 shared equally among the rules that fit the answer (one rule: 0.95, two: 0.47 each);
+    0.4 when no known rule fits."""
+    if correct:
+        return 1.0
+    return round(0.95 / len(candidates), 2) if candidates else 0.4
 
 
 def correct_add(a: int, b: int, c: int, d: int) -> Fraction:

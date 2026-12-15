@@ -385,8 +385,9 @@ def diagnose_answer():
         already_counted = key["solved"]
     conn.close()
 
-    detected_misc = None if is_correct else backend_code.match_bug(operation, a, b, c, d, student_frac)
-    confidence = 1.0 if is_correct else (0.95 if detected_misc else 0.4)
+    candidates = [] if is_correct else backend_code.match_bugs(operation, a, b, c, d, student_frac)
+    detected_misc = candidates[0] if candidates else None
+    confidence = backend_code.bug_confidence(is_correct, candidates)
     if not already_counted:  # evidence counts until the problem is solved; replays after that don't move mastery
         backend_code.log_attempt_db(
             learner_id=learner_id, session_id=f"diag_{problem_id}", problem_id=problem_id,
@@ -419,6 +420,8 @@ def diagnose_answer():
     return jsonify({
         "correct": is_correct,
         "detected_misc": detected_misc,
+        "candidate_misconceptions": candidates,
+        "confidence": confidence,
         "explanation": explanation_meta,
         "cognitive_replay": replay,
         "correct_answer": correct_answer if (is_correct or key["attempts"] >= 1) else None,
@@ -648,19 +651,21 @@ def submit_daily_challenge_route():
     if result.get("already_completed"):
         return jsonify({"error": "You've already answered today's challenge.", "already_completed": True}), 409
 
-    detected = None if correct else backend_code.match_bug(
+    candidates = [] if correct else backend_code.match_bugs(
         problem["operation"], problem["a"], problem["b"], problem["c"], problem["d"], parsed)
+    detected = candidates[0] if candidates else None
     backend_code.log_attempt_db(
         learner_id=learner_id, session_id="daily_challenge",
         problem_id=f"daily_{gamification.date.today().isoformat()}",
         target_misc=detected or stored["target_misc"], answer=user_answer, correct=int(correct),
         predicted_misc=None if correct else (detected or "unknown_misconception"),
-        confidence=1.0 if correct else (0.95 if detected else 0.4),
+        confidence=backend_code.bug_confidence(correct, candidates),
     )
     return jsonify({
         "correct": correct,
         "expected_answer": problem["correct_answer"],
         "detected_misc": detected,
+        "candidate_misconceptions": candidates,
         "explanation": backend_code.EXPLANATIONS.get(detected) if detected else None,
         **result,
     })

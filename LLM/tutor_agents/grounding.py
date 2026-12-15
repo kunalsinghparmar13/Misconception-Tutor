@@ -94,15 +94,24 @@ def fmt(value: Fraction) -> str:
     return str(value.numerator) if value.denominator == 1 else f"{value.numerator}/{value.denominator}"
 
 
-_NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:\s*/\s*-?\d+)?")
+_MIXED = re.compile(r"(?<![\d/.])(-?)(\d+)\s+(\d+)\s*/\s*(\d+)")
+_NUMBER = re.compile(r"(?<![\d/.])-?\d+\s+\d+\s*/\s*\d+|-?\d+(?:\.\d+)?(?:\s*/\s*-?\d+)?")
 
 
 def parse_number(text: str) -> Optional[Fraction]:
-    """Parse '5/12', '0.5', '-3', 'x = 4' ... into a Fraction (first number found)."""
+    """Parse '5/12', '0.5', '-3', '1 1/2', 'x = 4' ... into a Fraction (first number found)."""
     m = _NUMBER.search((text or "").replace(",", ""))
     if not m:
         return None
-    token = m.group(0).replace(" ", "")
+    token = m.group(0).strip()
+    mixed = _MIXED.fullmatch(token)
+    if mixed:   # "1 1/2" is one and a half, not 1
+        sign, whole, num, den = mixed.groups()
+        if int(den) == 0:
+            return None
+        value = int(whole) + Fraction(int(num), int(den))
+        return -value if sign else value
+    token = token.replace(" ", "")
     try:
         if "/" in token:
             n, d = token.split("/")
@@ -387,6 +396,7 @@ class Grounding:
     student_answer: Optional[str] = None
     student_correct: Optional[bool] = None
     misconception_id: Optional[str] = None
+    candidates: List[str] = field(default_factory=list)   # every buggy rule that fits the answer
     replay: Optional[str] = None
     code: Optional[str] = None
     code_run: Optional[Dict[str, Any]] = None
@@ -444,9 +454,35 @@ def ground(question: str, subject: str = "") -> Grounding:
         return Grounding()
 
 
+_NUM_TOKEN = r"-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?"
+_WORD_OPS = [   # "and", "less" and "over" are left out on purpose: "3 over 4" is a fraction, "3 less than 5" is 5 - 3
+    (_NUM_TOKEN, r"plus|added\s+to", "+"),
+    (_NUM_TOKEN, r"minus|take\s+away", "-"),
+    (_NUM_TOKEN, r"times|multiplied\s+by", "×"),
+    (r"-?\d+\s*/\s*\d+", r"of", "×"),   # only "1/2 of 3/4" or "1/2 of 8": "2 of 5 students" is not a product
+    (_NUM_TOKEN, r"divided\s+by", "÷"),
+]
+
+
+def _mixed_to_improper(match: "re.Match") -> str:
+    sign, whole, num, den = match.groups()
+    return f"{sign}{int(whole) * int(den) + int(num)}/{den}" if int(den) else match.group(0)
+
+
+def words_to_symbols(text: str) -> str:
+    """'3/5 plus 1/10' -> '3/5 + 1/10', '1/2 of 3/4' -> '1/2 × 3/4', '1 1/2' -> '3/2', so the exact checks see the
+    real operation. Only words standing between two numbers are replaced ('half of the class' is left alone)."""
+    out = _MIXED.sub(_mixed_to_improper, text or "")
+    for left, words, sym in _WORD_OPS:
+        out = re.sub(rf"(?<![\d/.])({left})\s+(?:{words})\s+(?=-?\d)", rf"\1 {sym} ", out, flags=re.IGNORECASE)
+    return out
+
+
 def _ground(question: str, subject: str) -> Grounding:
     g = Grounding()
     is_python_subject = subject.strip().lower() in PYTHON_SUBJECTS
+    if not (is_python_subject or looks_like_python(question)):
+        question = words_to_symbols(question)
 
     # --- fractions (+ buggy-rule detection using the repo's Brown & Burton rules)
     m = _FRACTION_OP.search(question)
@@ -569,6 +605,13 @@ def _ground(question: str, subject: str) -> Grounding:
     m = _ARITH_ASK.search(question)
     if m:
         expr = m.group("expr").strip(" ?.")
+        rest = question[m.end():]
+        # A bare fraction ("what is 1/2 ...") is a number, not a sum; and if words we could not read join it to
+        # another number ("what is 1/2 squared ... 3/4"), we do not know the question, so we claim nothing.
+        bare_fraction = re.fullmatch(r"\(?\s*-?\d+\s*/\s*\d+\s*\)?", expr) is not None
+        unread_operand = re.match(r"\s*[a-zA-Z][a-zA-Z\s]{0,20}?\s-?\d", rest) is not None
+        if bare_fraction or unread_operand:
+            return g
         if re.search(r"\d\s*[+\-*/×÷^xX]\s*\(?\d", expr):
             try:
                 exact = evaluate(normalize_expression(expr))
@@ -588,22 +631,28 @@ def _match_buggy_rule(g: Grounding, sym: str, a: int, b: int, c: int, d: int, st
         from backend import backend_code
     except Exception:  # noqa: BLE001
         return
-    rules = backend_code.BUGS_ADD if sym == "+" else backend_code.BUGS_DIV
-    for bug_id, fn in rules.items():
-        try:
-            top, bot = fn(a, b, c, d)
-            if bot != 0 and Fraction(top, bot) == student:
-                g.misconception_id = bug_id
-                try:
-                    g.replay = backend_code.generate_replay(bug_id, a, b, c, d)
-                except Exception:  # noqa: BLE001
-                    g.replay = None
-                expl = getattr(backend_code, "EXPLANATIONS", {}).get(bug_id, {})
-                title = expl.get("title", bug_id)
-                g.facts.append(
-                    f"The learner's wrong answer is exactly what the buggy rule '{title}' ({bug_id}) produces"
-                    + (f": {g.replay}" if g.replay else ".")
-                )
-                return
-        except Exception:  # noqa: BLE001 - a malformed rule must not break grounding
-            continue
+    operation = "fraction_add" if sym == "+" else "fraction_div"
+    try:
+        hits = backend_code.match_bugs(operation, a, b, c, d, student)
+    except Exception:  # noqa: BLE001
+        return
+    g.candidates = list(hits)
+    if len(hits) > 1:
+        names = [getattr(backend_code, "EXPLANATIONS", {}).get(h, {}).get("title", h) for h in hits]
+        g.facts.append("The learner's answer fits more than one buggy rule equally well (" + "; ".join(
+            f"'{n}' ({h})" for n, h in zip(names, hits)) + "). Do not claim one for certain: name both and ask one "
+            "question that tells them apart.")
+    if not hits:
+        return
+    bug_id = hits[0]
+    g.misconception_id = bug_id
+    try:
+        g.replay = backend_code.generate_replay(bug_id, a, b, c, d)
+    except Exception:  # noqa: BLE001 - a malformed rule must not break grounding
+        g.replay = None
+    title = getattr(backend_code, "EXPLANATIONS", {}).get(bug_id, {}).get("title", bug_id)
+    if len(hits) > 1:
+        g.facts.append(f"For example, the rule '{title}' ({bug_id}) gives it" + (f": {g.replay}" if g.replay else "."))
+    else:
+        g.facts.append(f"The learner's wrong answer is exactly what the buggy rule '{title}' ({bug_id}) produces"
+                       + (f": {g.replay}" if g.replay else "."))
