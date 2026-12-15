@@ -18,6 +18,15 @@ services:
         sync: false
       - key: LLM_BACKEND_TOKEN
         sync: false
+      # Humo and the Python solver run on the second model server (Humex, port 8002 on the home PC).
+      # Without these, Humo shares Gemma and the solver5 thinking adapter is never used.
+      - key: HUMEX_MODEL_URL
+        sync: false
+      - key: HUMEX_MODEL_TOKEN
+        sync: false
+      # Humo's spoken voice (ElevenLabs). Optional: without it the page falls back to the browser's own voice.
+      - key: ELEVENLABS_API_KEY
+        sync: false
       # Protects /api/llm/dataset*, /api/memory/sessions and /api/security/audit.
       - key: ADMIN_TOKEN
         generateValue: true

@@ -43,7 +43,8 @@ def test_production_warns_when_progress_cannot_reach_supabase(monkeypatch, caplo
     assert "SUPABASE_SECRET_KEY" not in caplog.text
 
 
-@pytest.mark.parametrize("key", ["SUPABASE_SECRET_KEY", "TRUST_PROXY_HOPS", "ADMIN_TOKEN"])
+@pytest.mark.parametrize("key", ["SUPABASE_SECRET_KEY", "TRUST_PROXY_HOPS", "ADMIN_TOKEN",
+                                 "LLM_BACKEND_URL", "HUMEX_MODEL_URL", "HUMEX_MODEL_TOKEN"])
 def test_render_blueprint_declares_the_production_settings(key):
     assert f"key: {key}" in (ROOT / "render.yaml").read_text()
 
