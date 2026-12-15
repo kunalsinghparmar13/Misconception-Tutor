@@ -27,8 +27,8 @@ from backend.security.sanitizer import (
     sanitize_input_text,
     sanitize_math_answer,
     sanitize_learner_id,
-    sanitize_filename,
     sanitize_search_query,
+    csv_safe,
     validate_file_upload,
 )
 from backend.security.middleware import register_security_middleware
@@ -679,12 +679,13 @@ def upload_context_file():
         if not is_valid:
             return jsonify({"error": err_msg or "Invalid file upload."}), 400
     elif request.is_json and "content" in request.json:
-        safe_name = sanitize_filename(request.json.get("filename", "snippet.txt"))
-        ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
-        if ext in {"exe", "dll", "so", "sh", "bat", "cmd", "ps1", "php"}:
-            return jsonify({"error": f"Executable or script files (.{ext}) are strictly disallowed."}), 400
+        # Pasted content goes through the same checks as a real file: extension allowlist, size, magic bytes.
         raw_text = str(request.json.get("content", ""))
-        content = sanitize_input_text(raw_text, max_length=20000)
+        is_valid, err_msg, safe_name, content = validate_file_upload(
+            str(request.json.get("filename") or "snippet.txt"), raw_text.encode("utf-8"))
+        if not is_valid:
+            return jsonify({"error": err_msg or "Invalid file upload."}), 400
+        content = sanitize_input_text(content, max_length=20000)
     else:
         return jsonify({"error": "No file uploaded or content provided"}), 400
 
@@ -1150,17 +1151,8 @@ def export_dataset():
         cw = csv.writer(si)
         cw.writerow(["id", "timestamp", "learner_id", "subject", "misconception", "instruction", "input", "output", "feedback"])
         for s in samples:
-            cw.writerow([
-                s.get("id"),
-                s.get("timestamp"),
-                s.get("learner_id"),
-                s.get("subject"),
-                s.get("misconception"),
-                s.get("instruction"),
-                s.get("input"),
-                s.get("output"),
-                s.get("feedback"),
-            ])
+            cw.writerow([csv_safe(s.get(k)) for k in (
+                "id", "timestamp", "learner_id", "subject", "misconception", "instruction", "input", "output", "feedback")])
         output = si.getvalue()
         return Response(
             output,
@@ -1178,13 +1170,22 @@ def export_dataset():
         )
 
 
+MAX_DEBUG_CODE_CHARS = 20000
+
+
 @app.post("/api/python/debug")
 def debug_python_code():
     """Compiles and debugs Python code, returning AST analysis, runtime errors, and Socratic fix."""
     body = request.get_json(silent=True) or {}
-    code = str(body.get("code", "")).strip()
+    raw = str(body.get("code", ""))
+    if len(raw) > MAX_DEBUG_CODE_CHARS:  # reject instead of truncating: half a program would mislead the learner
+        return jsonify({"error": f"Code is too long to debug here (limit {MAX_DEBUG_CODE_CHARS} characters)."}), 413
+    # Keep the code byte-exact apart from NULs: sanitize_input_text would also strip "../" inside the code.
+    code = raw.replace("\x00", "").strip()
     if not code:
         return jsonify({"error": "No Python code provided."}), 400
+    if not prompt_guard.scan(code).is_safe:  # the code and the explanation are logged as training data
+        return jsonify({"error": "Send Python code only, not instructions for the tutor."}), 400
 
     from backend.python_debugger import python_debugger
     explanation, meta = python_debugger.analyze_and_explain(code)

@@ -149,3 +149,18 @@ def validate_file_upload(filename: str, raw_bytes: bytes) -> Tuple[bool, Optiona
 
     sanitized = sanitize_input_text(content, max_length=20000)
     return True, None, safe_name, sanitized
+
+
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def csv_safe(value) -> str:
+    """A CSV cell that spreadsheets will not run as a formula (CWE-1236, CSV injection).
+
+    A cell starting with = + - @ or a tab / carriage return is prefixed with a single quote, the OWASP
+    recommendation; Excel, LibreOffice and Google Sheets then show it as text. Leading spaces are looked
+    through, because spreadsheets ignore them before a formula too."""
+    if value is None:
+        return ""
+    text = str(value)
+    return "'" + text if text.lstrip(" ").startswith(_FORMULA_START) else text

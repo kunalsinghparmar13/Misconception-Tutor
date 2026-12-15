@@ -19,6 +19,7 @@ import hashlib
 import os
 import threading
 import time
+from collections import OrderedDict
 from typing import Any, Dict, Optional, Tuple
 
 import requests
@@ -39,7 +40,8 @@ PUBLIC_API_PATHS = frozenset({
 })
 
 _CACHE_SECONDS = 60
-_cache: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
+_CACHE_MAX = 5000
+_cache: "OrderedDict[str, Tuple[float, Optional[Dict[str, Any]]]]" = OrderedDict()
 _lock = threading.Lock()
 
 
@@ -63,10 +65,16 @@ def is_protected(path: str) -> bool:
 
 
 def check_deployment_config() -> None:
-    """Refuse to start a production server with sign-in switched off."""
+    """Refuse to start a production server that would fail open: sign-in switched off or admin routes without a
+    strong token. (SECRET_KEY is not required: it signs only the anonymous-learner cookie, which exists only
+    when AUTH_REQUIRED=0, and that is already refused in production.)"""
     production = os.getenv("APP_ENV", "development").strip().lower() == "production"
-    if production and not auth_required():
+    if not production:
+        return
+    if not auth_required():
         raise RuntimeError("AUTH_REQUIRED=0 is not allowed when APP_ENV=production.")
+    if len(os.getenv("ADMIN_TOKEN", "").strip()) < 16:
+        raise RuntimeError("APP_ENV=production needs ADMIN_TOKEN (at least 16 characters) to protect admin routes.")
 
 
 def bearer_token(header: Optional[str]) -> Optional[str]:
@@ -83,7 +91,10 @@ def verify_token(token: str) -> Optional[Dict[str, Any]]:
     with _lock:
         hit = _cache.get(key)
         if hit and now - hit[0] < _CACHE_SECONDS:
+            _cache.move_to_end(key)
             return hit[1]
+        if hit:
+            del _cache[key]  # expired
     user: Optional[Dict[str, Any]] = None
     try:
         res = requests.get(
@@ -97,10 +108,13 @@ def verify_token(token: str) -> Optional[Dict[str, Any]]:
                 user = {"id": body["id"], "email": body.get("email")}
     except (requests.RequestException, ValueError):
         return None  # Supabase unreachable: refuse, but don't cache the failure
+    if user is None:
+        return None  # never cache a rejected token: random tokens must not push real users out of the cache
     with _lock:
-        if len(_cache) > 5000:
-            _cache.clear()
         _cache[key] = (now, user)
+        _cache.move_to_end(key)
+        while len(_cache) > _CACHE_MAX:  # least recently used first, instead of dropping everyone at once
+            _cache.popitem(last=False)
     return user
 
 

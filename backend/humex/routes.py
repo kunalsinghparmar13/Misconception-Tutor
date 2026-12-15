@@ -39,10 +39,16 @@ def parse_request(body: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optio
     history: List[Dict[str, str]] = []
     raw_history = body.get("history") if isinstance(body.get("history"), list) else []
     for turn in raw_history[-settings.max_history_turns:]:
-        if isinstance(turn, dict):
-            history.append({"role": str(turn.get("role", "")),
-                            "content": sanitize_input_text(str(turn.get("content", "")),
-                                                           max_length=settings.max_message_chars)})
+        if not isinstance(turn, dict):
+            continue
+        # Normalise the role the same way tutor_agents.humex.clean_history does, so "User" or " user " cannot
+        # skip the injection scan and still reach the model as a learner turn. Any other role is dropped.
+        role = str(turn.get("role", "")).strip().lower()
+        if role not in ("user", "assistant"):
+            continue
+        history.append({"role": role,
+                        "content": sanitize_input_text(str(turn.get("content", "")),
+                                                       max_length=settings.max_message_chars)})
     return {
         "message": message,
         "history": history,
@@ -51,10 +57,11 @@ def parse_request(body: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optio
     }, None
 
 
-def is_injection(message: str, history: List[Dict[str, str]]) -> bool:
-    """The whole learner side is scanned, because the browser sends the history back to us."""
+def is_injection(message: str, history: List[Dict[str, str]], subject: str = "") -> bool:
+    """Everything the browser sends is scanned: the message, the subject and every history turn. "Assistant"
+    turns are scanned too, because the browser sends them back and an attacker can write them."""
     return any(not prompt_guard.scan(text).is_safe
-               for text in [message] + [t["content"] for t in history if t["role"] == "user"])
+               for text in [message, subject] + [t["content"] for t in history] if text)
 
 
 @humex_bp.post("/chat")
@@ -66,7 +73,7 @@ def chat():
     data, error = parse_request(request.get_json(silent=True) or {})
     if error:
         return error
-    if is_injection(data["message"], data["history"]):
+    if is_injection(data["message"], data["history"], data["subject"]):
         return jsonify({"reply": REFUSAL.get(data["language"], REFUSAL["en"]), "status": "refused_injection",
                         "review": {"verdict": "REFUSED", "issues": [], "checks": [], "revised": True}})
 

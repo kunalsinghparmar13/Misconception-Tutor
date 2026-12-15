@@ -9,6 +9,7 @@ OWASP Content-Security-Policy (CSP), and admin protection.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import os
 import threading
@@ -124,14 +125,53 @@ def apply_security_headers(response: Response) -> Response:
     return response
 
 
+MAX_PROXY_HOPS = 3
+_FORWARDING_HEADERS = ("HTTP_X_FORWARDED_FOR", "HTTP_FORWARDED", "HTTP_X_REAL_IP", "HTTP_CF_CONNECTING_IP",
+                       "HTTP_TRUE_CLIENT_IP", "HTTP_X_FORWARDED_HOST")
+
+
 def _proxy_hops() -> int:
+    """How many reverse proxies (Cloudflare tunnel, Render, nginx) sit in front of the app.
+
+    Default 1, because every supported deployment has exactly one (see .env.example). Set TRUST_PROXY_HOPS=0
+    when the app is reached directly: otherwise a client can choose its own X-Forwarded-For address. Values are
+    capped at MAX_PROXY_HOPS; anything that is not a whole number falls back to 1."""
     try:
-        return max(0, int(os.getenv("TRUST_PROXY_HOPS", "1")))
+        return min(MAX_PROXY_HOPS, max(0, int(os.getenv("TRUST_PROXY_HOPS", "1"))))
     except ValueError:
         return 1
 
 
+def client_ip() -> str:
+    """The client address used for rate limiting: a valid IP, else the raw socket address."""
+    for candidate in (request.remote_addr, request.environ.get("werkzeug.proxy_fix.orig", {}).get("REMOTE_ADDR"),
+                      request.environ.get("REMOTE_ADDR")):
+        try:
+            return str(ipaddress.ip_address(str(candidate or "").strip()))
+        except ValueError:
+            continue
+    return "unknown"
+
+
+def _is_direct_local_request() -> bool:
+    """True only for a request made on this machine without any proxy in between.
+
+    Uses the socket address from before ProxyFix (so X-Forwarded-For cannot fake it) and refuses any request
+    that carries forwarding headers: a Cloudflare tunnel or local reverse proxy also connects from 127.0.0.1,
+    but always adds them."""
+    env = request.environ
+    raw = env.get("werkzeug.proxy_fix.orig", {}).get("REMOTE_ADDR") or env.get("REMOTE_ADDR", "")
+    try:
+        loopback = ipaddress.ip_address(raw).is_loopback
+    except ValueError:
+        return False
+    return loopback and not any(env.get(h) or env.get("werkzeug.proxy_fix.orig", {}).get(h)
+                                for h in _FORWARDING_HEADERS)
+
+
 def _admin_access_allowed() -> bool:
+    """Admin routes need ADMIN_TOKEN. Without one (development only; production refuses to start), they answer
+    only direct requests from this machine, unless ADMIN_OPEN_LOCAL_DEV=1 explicitly opens them."""
     token = os.getenv("ADMIN_TOKEN", "").strip()
     if token:
         supplied = request.headers.get("X-Admin-Token", "")
@@ -139,7 +179,11 @@ def _admin_access_allowed() -> bool:
         if auth.lower().startswith("bearer "):
             supplied = auth[7:].strip()
         return hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8"))
-    return os.getenv("APP_ENV", "development").strip().lower() != "production"
+    if os.getenv("APP_ENV", "development").strip().lower() == "production":
+        return False
+    if os.getenv("ADMIN_OPEN_LOCAL_DEV", "0").strip() == "1":
+        return True
+    return _is_direct_local_request()
 
 
 def register_security_middleware(app: Flask) -> None:
@@ -161,8 +205,7 @@ def register_security_middleware(app: Flask) -> None:
 
         # Only rate limit API calls, allow static files
         if path.startswith("/api/"):
-            client_ip = request.remote_addr or "unknown"
-            if not rate_limiter.is_allowed(client_ip, path):
+            if not rate_limiter.is_allowed(client_ip(), path):
                 return jsonify({"error": "Rate limit exceeded. Please wait a moment before sending more requests."}), 429
         return None
 

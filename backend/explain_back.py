@@ -63,11 +63,25 @@ def _family(misconception: str, subject: str) -> str:
     return "fraction_add"
 
 
+SUBJECTS = ("Mathematics", "Python", "Physics", "Chemistry", "Logic")
+_LABEL = re.compile(r"[A-Za-z0-9 _()'/.,+\-]{1,80}")
+
+
 def _reference(misconception: str) -> str:
+    """What the grader is told the mistake was. Known ids use the canonical EXPLANATIONS text; any other label
+    reaches the model only as a short plain phrase (letters, digits, simple punctuation), never as free text."""
     info = backend_code.EXPLANATIONS.get(misconception)
     if info:
         return f"{info['title']}. Why it fails: {info['why_it_fails']} Fix: {info['fix_hint']}"
-    return misconception
+    label = " ".join(str(misconception or "").split())
+    return f"Mistake label: {label}" if _LABEL.fullmatch(label) else "The mistake the student made in this question."
+
+
+def _subject(subject: str) -> str:
+    s = str(subject or "").strip().lower()
+    if "python" in s or "programming" in s or "coding" in s:
+        return "Python"
+    return next((name for name in SUBJECTS if name.lower() == s), "Mathematics")
 
 
 def _padding_problem(text: str) -> Optional[Dict[str, Any]]:
@@ -138,7 +152,9 @@ def grade(misconception: str, explanation: str, subject: str = "Mathematics", la
           client: Any = None) -> Dict[str, Any]:
     """Grade an explanation. ``client`` is a tutor_agents ModelClient (None: use the shared pipeline's)."""
     text = (explanation or "").strip()
-    if not prompt_guard.scan(text).is_safe:
+    subject = _subject(subject)
+    # The misconception label comes from the browser too, so it is scanned like the explanation.
+    if not prompt_guard.scan(text).is_safe or not prompt_guard.scan(str(misconception or "")).is_safe:
         return _result(0, "rules", "Write your explanation of the maths or code, not instructions for the tutor.", 0, 0, 0)
     padded = _padding_problem(text)
     if padded:
