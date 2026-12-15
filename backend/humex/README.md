@@ -134,7 +134,7 @@ spoken by the browser instead. The server log has the reason.
 | Variable | Default | Meaning |
 |---|---|---|
 | `ELEVENLABS_API_KEY` | unset | required; without it `/api/humex/tts` answers 503 and the page uses the browser voice |
-| `ELEVENLABS_VOICE_ID` | "Mayur - Clear Indian English Narrator" (`9IAi5SvX5bAamiDIdLdI`); the earlier designed "indian male" voice is `xYrzvVxKzmi8tHE033eG` | the ElevenLabs voice to speak with. A library voice must be in your ElevenLabs account (Voices > My Voices) for the API key to use it |
+| `ELEVENLABS_VOICE_ID` | "Humo" (`9EoH9ooaSSC2JP4JQdwi`), a young, friendly Indian tutor voice made with ElevenLabs Voice Design. It works on a free key, but only a key from the same ElevenLabs account; with another account's key use a built-in voice such as "Brian" (`nPczCjzI2devNBz1zQrb`) | the ElevenLabs voice to speak with. Library voices such as "Mayur - Clear Indian English Narrator" (`9IAi5SvX5bAamiDIdLdI`) need a paid ElevenLabs plan: a free key gets "paid_plan_required" and Humo falls back to the browser voice |
 | `ELEVENLABS_MODEL_FAST` | `eleven_flash_v2_5` | short replies (300 characters or fewer): quickest start |
 | `ELEVENLABS_MODEL_QUALITY` | `eleven_multilingual_v2` | longer replies, and anything where steadiness matters more than speed |
 | `ELEVENLABS_STABILITY` / `_SIMILARITY` / `_STYLE` / `_SPEED` | `0.5` / `0.8` / `0.15` / `1.0` | voice settings |

@@ -6,7 +6,10 @@
 The ElevenLabs key stays on the server: the page never sees it. Set these environment variables:
 
     ELEVENLABS_API_KEY          required. Without it /tts answers 503 and the page uses the browser's voice.
-    ELEVENLABS_VOICE_ID         the Humex voice (default: "Mayur - Clear Indian English Narrator", from the ElevenLabs library).
+    ELEVENLABS_VOICE_ID         the Humex voice (default: "Humo", designed with ElevenLabs Voice Design in the project's
+                                ElevenLabs account, so it needs a key from that account). Built-in voices such as "Brian"
+                                (nPczCjzI2devNBz1zQrb) work with any key. Library voices such as "Mayur"
+                                (9IAi5SvX5bAamiDIdLdI) need a paid ElevenLabs plan: free keys get "paid_plan_required".
     ELEVENLABS_MODEL_FAST       short replies, lowest latency (default eleven_flash_v2_5).
     ELEVENLABS_MODEL_QUALITY    long explanations (default eleven_multilingual_v2).
     HUMEX_TTS_MAX_CONCURRENT    speech requests running at once (default 3).
@@ -28,7 +31,10 @@ from backend.humex.config import _env
 from backend.humex.routes import humex_bp
 from backend.security.sanitizer import sanitize_input_text
 
-DEFAULT_VOICE_ID = "9IAi5SvX5bAamiDIdLdI"      # "Mayur - Clear Indian English Narrator" (ElevenLabs library); the earlier designed voice was xYrzvVxKzmi8tHE033eG
+DEFAULT_VOICE_ID = "9EoH9ooaSSC2JP4JQdwi"      # "Humo": young, friendly Indian tutor, made with Voice Design (free plan).
+# A designed voice belongs to one ElevenLabs account: a key from another account gets "voice_not_found" and Humo falls
+# back to the browser voice. Free fallbacks for any key: built-in "Brian" nPczCjzI2devNBz1zQrb.
+# Library voices ("Mayur" 9IAi5SvX5bAamiDIdLdI, "Sid") need a paid plan.
 DEFAULT_MODELS = {"fast": "eleven_flash_v2_5", "quality": "eleven_multilingual_v2"}
 OUTPUT_FORMAT = "mp3_44100_64"                  # small and fast to decode; the voice is speech, not music
 MAX_CHARS = 1000
