@@ -296,21 +296,27 @@ Misconception-Tutor/
 Every model was tested on the same questions, with the base model run by switching the LoRA off for that one
 request. Gaps under about 2 standard errors count as a tie. Full tables and method: [LLM/MODELS.md](LLM/MODELS.md).
 
-| Test | Gemma base | **gemma-v2** (live) | Qwen base + thinking | **solver v5** (live) | **humex-v6** (Humo, live) |
-|---|---|---|---|---|---|
-| 400-question benchmark (20 public sets) | 60.4% | 50.5% | 63.7% | 57.9% | — |
-| Hard holdout (600 unseen rows) | 73.7% | 73.3% | 76.2% | 72.8% | — |
-| Fresh test: MalruleLib maths (300, new seed) | 69.3% | 43.0% | 64.7% | 66.7% | — |
-| Fresh test: PyMETA Python errors (300) | 54.0% | 44.3% | 54.0% | 45.3% | — |
-| Coaching like Humo (130) | 36.2% | 52.3% | 63.8% | 40.8% | **89.2%** |
-| Answer leaks, coaching rows (of 130) | 8 | **0** | 5 | 4 | 3 |
-| Answer leaks, hint-leak test (181 drafts) | — | — | 9 | — | **0** |
-| Median seconds per answer | 41 | **2** | 36 | 16 | — |
+| Test | Gemma base | **gemma-v2** (live) | gemma-v2 + thinking | Qwen base + thinking | **solver v5** (live) | **humex-v6** (Humo, live) |
+|---|---|---|---|---|---|---|
+| 400-question benchmark (20 public sets) | 60.4% | 50.5% | — | 63.7% | 57.9% | — |
+| Hard holdout (600 unseen rows) | 73.7% | 73.3% | — | 76.2% | 72.8% | — |
+| Fresh test: MalruleLib maths (300, new seed) | 69.3% | 43.0% | 64.3% | 64.7% | 66.7% | — |
+| Fresh test: PyMETA Python errors (300) | 54.0% | 44.3% | 53.7% | 54.0% | 45.3% | — |
+| Coaching like Humo (130) | 36.2% | 52.3% | — | 63.8% | 40.8% | **89.2%** |
+| Answer leaks, coaching rows (of 130) | 8 | **0** | — | 5 | 4 | 3 |
+| Answer leaks, hint-leak test (181 drafts) | — | — | — | 9 | — | **0** |
+| Median seconds per answer | 41 | **2** | 57 | 36 | 16 | — |
 
 **Takeaway.** Fine-tuning did not make the models better at exact answers: the base models score the same or
 higher. It did make them better tutors: Humo v6 coaches far better than base Qwen and leaks less (0 vs 9 in the
 hint-leak test), gemma-v2 leaked no answers against 8 for base Gemma, and both live adapters answer 2–20× faster. The app keeps the fine-tuned
 adapters live; using a base model with thinking for exact solving is an open option.
+
+**gemma-v2 with thinking (16 Dec 2026).** Asking gemma-v2 to think first lifts it from 43.7% to **59.0%** on the
+full fresh test (+15.3, SE 2.0): MalruleLib predict-student goes from 28.7% to 61.3%, PyMETA from 44.3% to 53.7%.
+That is level with base Gemma on PyMETA and predict-student, but still behind it overall (61.7%, a tie at
++2.7, SE 1.9) and on solving (75.3% vs 67.3%), and it is slow (median 57 s, 90th percentile 112 s). So the
+fine-tune kept its reasoning; it only stopped showing it. Thinking stays off for live chat.
 
 ---
 
