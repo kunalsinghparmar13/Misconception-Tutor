@@ -136,16 +136,24 @@ def always_thinking_adapters() -> set:
 
 
 def template_kwargs(family: str, thinking: Optional[bool] = None) -> Dict[str, Any]:
-    """Extra arguments for apply_chat_template; only Qwen's template understands enable_thinking."""
-    return {"enable_thinking": thinking_enabled(thinking)} if family == "qwen" else {}
+    """Extra arguments for apply_chat_template. Qwen always gets enable_thinking; Gemma 4 only when a request
+    explicitly asks (LLM_THINKING never turns it on), so a normal Gemma request builds the same prompt as before."""
+    if family == "qwen":
+        return {"enable_thinking": thinking_enabled(thinking)}
+    return {"enable_thinking": True} if thinking is True else {}
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
+# Gemma 4 writes its reasoning as <|channel>thought ... <channel|> before the reply.
+_GEMMA_THOUGHT = re.compile(r"<\|channel>.*?<channel\|>", re.DOTALL)
 
 
 def strip_thinking(text: str) -> str:
     """Drop <think>...</think> reasoning so the learner only sees (and hears) the reply."""
-    text = _THINK_BLOCK.sub("", text or "")
+    text = _GEMMA_THOUGHT.sub("", text or "")
+    if "<|channel>" in text:          # Gemma ran out of tokens while still thinking: there is no reply to show
+        text = text.split("<|channel>", 1)[0]
+    text = _THINK_BLOCK.sub("", text)
     if "</think>" in text:            # the template opened <think> in the prompt, so only the close tag is generated
         text = text.split("</think>", 1)[1]
     elif "<think>" in text:           # ran out of tokens while still thinking: there is no reply to show
@@ -420,6 +428,9 @@ class _BaseBackend:
         prompt_len = inputs["input_ids"].shape[1]
         think = self.family == "qwen" and thinking_enabled(thinking)
         budget = int(os.getenv("LLM_THINK_BUDGET", "384")) if think else 0
+        gemma_think = self.family == "gemma" and thinking is True
+        if gemma_think:   # no forced close for Gemma: give it extra room to think, an unfinished think gives ""
+            budget = int(os.getenv("LLM_GEMMA_THINK_BUDGET", "1536"))
         guards = [_repeat_guard(tok, prompt_len)] + ([_think_budget_guard(tok, prompt_len, budget)] if think else [])
         if stop and not think:   # while thinking, a stop string in the reasoning must not end the reply
             guards.append(_stop_guard(tok, prompt_len, stop))
@@ -438,9 +449,18 @@ class _BaseBackend:
             new = torch.cat([new, close[0], answer])
         secs = max(time.time() - started, 1e-6)
         self.last_stats = {"prompt_tokens": int(prompt_len), "new_tokens": int(len(new)), "seconds": round(secs, 2),
-                           "tokens_per_second": round(len(new) / secs, 2), "thinking": think,
+                           "tokens_per_second": round(len(new) / secs, 2), "thinking": think or gemma_think,
                            "adapter": active}
         print(f"[gen] {self.last_stats}", flush=True)
+        if gemma_think:
+            # Gemma's thought markers are special tokens: cut on them before special tokens are dropped.
+            close = tok.convert_tokens_to_ids("<channel|>")
+            ids = new.tolist()
+            if close in ids:
+                ids = ids[len(ids) - ids[::-1].index(close):]
+            elif tok.convert_tokens_to_ids("<|channel>") in ids:
+                return ""
+            return tok.decode(ids, skip_special_tokens=True).strip()
         # Keep special tokens out, but <think> tags are normal text for Qwen and are stripped in generate().
         return tok.decode(new, skip_special_tokens=True).strip()
 

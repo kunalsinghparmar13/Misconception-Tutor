@@ -48,6 +48,7 @@ MODELS = {  # name: (url env, token env, extra body, max_tokens). Same budget fo
     "gemma": ("LLM_BACKEND_URL", "LLM_BACKEND_TOKEN", {}, 1000),
     "qwen_base": ("HUMEX_MODEL_URL", "HUMEX_MODEL_TOKEN", {"adapter": "base", **THINK}, 2000),
     "solver": ("HUMEX_MODEL_URL", "HUMEX_MODEL_TOKEN", {"adapter": "solver"}, 2000),
+    "gemma_think": ("LLM_BACKEND_URL", "LLM_BACKEND_TOKEN", dict(THINK), 1000),
 }
 TR = standard_transformations + (implicit_multiplication_application, convert_xor)
 _lock = threading.Lock()
