@@ -97,6 +97,16 @@ def env_flag(name: str) -> Optional[bool]:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def main_thinking_agents() -> set:
+    """Agents whose calls to the main tutor model ask it to think first. MAIN_THINKING_AGENTS (comma list) changes
+    it; "none" turns it off. Default: the explainer (diagnosis) and the solver (maths answer). Code questions go to
+    Humex's solver adapter, which always thinks, so they are not affected."""
+    value = os.getenv("MAIN_THINKING_AGENTS", "explainer,solver").strip().lower()
+    if value in {"", "none", "off", "0"}:
+        return set()
+    return {a.strip() for a in value.split(",") if a.strip()}
+
+
 class Agent:
     name = "agent"
     # Agents that solve or check (solver, reviewer) may ask a Qwen model to think first: LLM_SOLVE_THINKING=1.
@@ -113,17 +123,25 @@ class Agent:
     def _ask(self, system: str, user: str, client: Optional[ModelClient] = None) -> ChatResult:
         extra = {}
         thinking = env_flag("LLM_SOLVE_THINKING") if self.solves else None
+        # The main tutor (gemma-v2) thinks first for the diagnosis and the maths answer: on the fresh test thinking
+        # took it from 43.7% to 59.0% (predict-the-student 29% -> 61%). Chat and practice stay fast.
+        main_thinks = client is None and thinking is None and self.name in main_thinking_agents()
+        if main_thinks:
+            thinking = True
         if thinking is not None:
             extra["thinking"] = thinking
         code_adapter = os.getenv("TUTOR_CODE_ADAPTER", "solver").strip()  # Humex "solver" (v5) writes the code, always thinking
         if client is not None and code_adapter.lower() not in {"", "main", "default"}:
             extra["adapter"] = code_adapter
-        return (client or self.client).chat(
-            [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            max_tokens=self.max_tokens,
-            temperature=self.temperature,
-            **extra,
-        )
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        res = (client or self.client).chat(messages, max_tokens=self.max_tokens, temperature=self.temperature, **extra)
+        if main_thinks and not (res.text or "").strip():
+            # Gemma ran out of thinking room and gave no reply: ask again without thinking rather than show nothing.
+            extra["thinking"] = False
+            retry = self.client.chat(messages, max_tokens=self.max_tokens, temperature=self.temperature, **extra)
+            retry.seconds += res.seconds
+            return retry
+        return res
 
 
 # ------------------------------------------------------------------------------ agent 1
