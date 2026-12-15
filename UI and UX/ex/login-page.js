@@ -19,6 +19,17 @@
   const next = (params.get('next') || '/').startsWith('/') ? (params.get('next') || '/') : '/';
   let mode = 'signin';
 
+  // No sign-in client: either local development without sign-in (the server hands out an anonymous
+  // learner id, so there is nothing to sign in to) or Supabase is not configured. Don't wire the form.
+  if (!auth || !auth.client) {
+    const cfg = window.SUPABASE_CONFIG || {};
+    if (cfg.authRequired === false) { location.replace(next); return; }
+    errorBox.textContent = 'Sign-in is not set up on this server yet. Please try again later.';
+    errorBox.hidden = false;
+    if (submit) submit.disabled = true;
+    return;
+  }
+
   const COPY = {
     signin: { title: 'Welcome back', sub: 'Sign in to continue learning.', button: 'Sign in' },
     signup: { title: 'Create your account', sub: 'It takes a minute. Your work stays private to you.', button: 'Create account' },

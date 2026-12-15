@@ -1141,3 +1141,4 @@
 .progress-chart-fill { animation: progress-chart-grow .45s ease-out; }
 }
 @keyframes progress-chart-grow{ from { transform: scaleX(0); } }
+.slips-card[hidden] { display: none; }

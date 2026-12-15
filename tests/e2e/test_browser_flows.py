@@ -183,7 +183,8 @@ def test_pages_run_under_the_real_csp_without_inline_script(browser, server):
     pg.route(lambda url: not url.startswith(server), lambda route: route.abort())
     pg.goto(server + "/login", wait_until="load")
     assert pg.evaluate("window.__cspViolations") == []
-    errors.clear()  # with Supabase unconfigured (tests) the sign-in form has no auth client; CSP is what we check here
+    pg.wait_for_timeout(300)
+    assert errors == [], errors  # no sign-in client (local dev, Supabase unset) must not throw on /login
     pg.goto(server + "/", wait_until="load")
     pg.wait_for_selector("#composer-input")
     assert pg.evaluate("window.__cspViolations") == []

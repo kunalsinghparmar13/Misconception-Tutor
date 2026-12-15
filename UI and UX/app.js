@@ -1277,6 +1277,21 @@
       fillMastery(document.getElementById('mastery-python-list'), concepts.python || [],
         'Fix a Python practice problem to start tracking this.');
 
+      const reviewCard = document.getElementById('review-card');
+      const reviewList = document.getElementById('review-list');
+      if (reviewCard && reviewList) {
+        const due = Array.isArray(data.review_queue) ? data.review_queue : [];
+        reviewList.replaceChildren();
+        reviewCard.hidden = !due.length;
+        due.forEach(c => {
+          const item = el('div', 'slip-item');
+          item.appendChild(el('strong', '', c.name));
+          item.appendChild(el('span', 'slip-badge',
+            `${Math.round(c.mastery_percent)}% → ${Math.round(c.retention_percent)}% now`));
+          reviewList.appendChild(item);
+        });
+      }
+
       const slipsList = document.getElementById('slips-list');
       if (slipsList) {
         slipsList.replaceChildren();
