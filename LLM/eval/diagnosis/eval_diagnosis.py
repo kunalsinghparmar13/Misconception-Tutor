@@ -3,6 +3,7 @@
     python LLM/eval/diagnosis/eval_diagnosis.py retrieval            # search only, every held-out case (no model)
     set -a; source .env; set +a
     python LLM/eval/diagnosis/eval_diagnosis.py model gemma [N]      # N held-out cases (default 150), with and without RAG
+    arms: gemma (live adapter), gemma_base (LoRA off), gemma_think (live adapter, thinking on, RAG question only), humex
 
 Cases come from Eedi's train.csv (real UK maths questions; each wrong option is labelled by teachers with the
 misconception that produces it). Only the held-out fifth of questions is used (retrieval.held_out): those are
@@ -35,7 +36,11 @@ from tutor_agents import retrieval as R  # noqa: E402
 
 RESULTS = HERE / "results"
 SERVERS = {"gemma": ("LLM_BACKEND_URL", "LLM_BACKEND_TOKEN", {"adapter": "v2"}),
+           "gemma_base": ("LLM_BACKEND_URL", "LLM_BACKEND_TOKEN", {"adapter": "base"}),
+           "gemma_think": ("LLM_BACKEND_URL", "LLM_BACKEND_TOKEN",
+                           {"chat_template_kwargs": {"enable_thinking": True}, "max_tokens": 2000}),
            "humex": ("HUMEX_MODEL_URL", "HUMEX_MODEL_TOKEN", {"adapter": "solver"})}
+RAG_ONLY = {"gemma_think"}   # thinking takes ~35 s a call, so only the question the live app asks (pick from 10)
 
 
 def cases() -> list:
@@ -81,9 +86,10 @@ def retrieval_report() -> None:
 def ask(model: str, prompt: str) -> str:
     url_k, tok_k, extra = SERVERS[model]
     body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": 200, "temperature": 0, **extra}
+    timeout = 900 if "chat_template_kwargs" in extra else 300
     for _ in range(6):
         try:
-            res = requests.post(f"{os.environ[url_k].rstrip('/')}/v1/chat/completions", json=body, timeout=300,
+            res = requests.post(f"{os.environ[url_k].rstrip('/')}/v1/chat/completions", json=body, timeout=timeout,
                                 headers={"Authorization": f"Bearer {os.environ[tok_k]}"})
             res.raise_for_status()
             return json.loads(res.text.strip().splitlines()[-1])["choices"][0]["message"]["content"]
@@ -105,9 +111,10 @@ def model_report(model: str, n: int) -> None:
         key = f"{c['qid']}:{c['gold']}"
         if key in done:
             continue
-        base = ask(model, learner_message(c) + "\n\nIn at most 15 words, name the misconception that most likely "
-                   "caused this wrong answer. Reply with the name only.")
-        named = lib.search(base, 1)
+        base = None if model in RAG_ONLY else ask(
+            model, learner_message(c) + "\n\nIn at most 15 words, name the misconception that most likely "
+            "caused this wrong answer. Reply with the name only.")
+        named = lib.search(base, 1) if base else []
         top = lib.search(query(c), 10)
         options = "\n".join(f"{i + 1}. {m.name}" for i, m in enumerate(top))
         rag = ask(model, learner_message(c) + "\n\nWhich of these known misconceptions most likely caused this wrong "
@@ -125,7 +132,8 @@ def model_report(model: str, n: int) -> None:
     acc = lambda f: f"{100 * sum(f(r) for r in recs) / k:5.1f}%"  # noqa: E731
     print(f"\n{model}, {k} held-out wrong answers")
     print(f"  search alone (top 1)       {acc(lambda r: r['retrieved'][:1] == [r['gold']])}")
-    print(f"  model, no RAG              {acc(lambda r: r['no_rag'] == r['gold'])}")
+    if model not in RAG_ONLY:
+        print(f"  model, no RAG              {acc(lambda r: r['no_rag'] == r['gold'])}")
     print(f"  model + RAG (picks of 10)  {acc(lambda r: r['rag'] == r['gold'])}")
     print(f"  labelled one was in the 10 {acc(lambda r: r['gold'] in r['retrieved'])}")
 
