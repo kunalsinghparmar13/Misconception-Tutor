@@ -135,6 +135,11 @@ FORBIDDEN_ATTRS = frozenset({
 })
 
 
+# A str.format / format_map field that walks to a private or interpreter attribute: {0._x}, {g.gi_frame},
+# {0.f_globals}, {t.tb_frame}, {c.co_code}, {x.mro}.
+_FORMAT_WALK = re.compile(r"\{[^{}]*\.\s*(?:_|gi_|cr_|ag_|f_|tb_|co_|mro\b|func_)")
+
+
 def check_source(code: str) -> Optional[Tuple[str, int]]:
     """``(message, line)`` if ``code`` uses something the sandbox forbids, else ``None``.
 
@@ -162,6 +167,8 @@ def check_source(code: str) -> Optional[Tuple[str, int]]:
             text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
             if "__" in text:
                 return "Strings containing '__' are not allowed in the practice sandbox.", line
+            if _FORMAT_WALK.search(text):  # "{0.gi_frame.f_globals}".format(gen) walks attributes without an AST node
+                return "Format fields that read private or interpreter attributes are not allowed.", line
         if isinstance(node, (ast.Global, ast.Nonlocal)) and any(n.startswith("__") for n in node.names):
             return "That name is not allowed in the practice sandbox.", line
     return None
