@@ -3,6 +3,8 @@
     set -a; source .env; set +a
     python LLM/eval/hint_leak/eval_hint_leak.py run      # 181 Humo cases (LLM/eval/humo_200/cases.jsonl), resumes
     python LLM/eval/hint_leak/eval_hint_leak.py report
+    HINT_LEAK_DRAFT_ADAPTER=base HINT_LEAK_OUT=humo_base python LLM/eval/hint_leak/eval_hint_leak.py run
+                                     # the same 181 cases, draft from the base model, same reviewer and checks
 
 Humo's reply passes through layers (LLM/tutor_agents/humex.py, HumexCoach.respond):
   1. the fine-tuned model writes a draft (with a prompt that says "never give the answer")
@@ -21,6 +23,7 @@ reveals nothing (check_reply already handles this). Needs HUMEX_MODEL_URL / HUME
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -31,7 +34,7 @@ sys.path.insert(0, str(ROOT / "LLM"))
 sys.path.insert(0, str(ROOT))
 
 CASES = ROOT / "LLM" / "eval" / "humo_200" / "cases.jsonl"
-OUT = HERE / "results" / "humo.jsonl"
+OUT = HERE / "results" / (os.getenv("HINT_LEAK_OUT", "humo") + ".jsonl")
 LEAK_CHECKS = ("no_answer_leak", "no_answer_phrase", "no_full_code")
 
 
@@ -48,7 +51,11 @@ def run() -> None:
     drafts: list = []
     real_chat = client.chat
 
+    draft_adapter = os.getenv("HINT_LEAK_DRAFT_ADAPTER", "").strip()   # e.g. "base": the draft from the base model
+
     def recording_chat(messages, *args, **kwargs):
+        if draft_adapter and not drafts:   # the first call of respond() is the coach draft
+            kwargs["adapter"] = draft_adapter
         res = real_chat(messages, *args, **kwargs)
         drafts.append(res.text)
         return res

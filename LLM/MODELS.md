@@ -13,7 +13,7 @@ privately and offline.
 | `LLM/` | Gemma 4 E4B-it, QLoRA 4-bit, r 16 | main tutor, v1 | replaced by v2; **overfitted** (below) |
 | `LLM/gemma-v2/` | same | main tutor, retrained | **live** (main adapter on port 8001); 51.1% on the 400-question benchmark |
 | `LLM/humex/` | Qwen3.5-4B, LoRA r 32 | Humo's solver and reviewer, v4 | fallback, loaded as `solver4`; 54.2% with thinking |
-| `LLM/humex-solver-v5/` | same, continued from v4 | Humo's solver, reviewer and code writer, v5 (trained on the PC, not in git) | **live, as `solver`**, always thinking; 57.9% |
+| `LLM/humex-solver-v5/` | same, continued from v4 | Humo's solver, reviewer and code writer, v5 (trained on the home PC) | **live, as `solver`**, always thinking; 57.9% |
 | `LLM/humex-v6/` | same | Humo's coach voice, v6 | live for short coaching replies only |
 
 ## Training history, including what went wrong
@@ -35,8 +35,7 @@ privately and offline.
   to give short answers with no working. **Rejected**; gemma-v2 stays live.
 - **Humex solver v5** (`LLM/humex-solver-v5`, continued from v4 with verified maths, logic and Python solutions;
   not the earlier LIMO "v5"): **57.9% vs 54.2%** for v4, both with thinking on, better in all three areas.
-  **Live as `solver`** since 14 Dec 2026. Trained on the home PC; the weights are on the PC and still need to be
-  pushed to git.
+  **Live as `solver`** since 14 Dec 2026. Trained on the home PC; the weights are in git (LFS) since commit `59d4aca`.
 - **Humex debugger v1 / v2** (tracing code, the bug line, the first wrong maths step), scored on the 80 questions
   of that kind: v1 40.0%, v2 **21.2%** (it learned to answer "step 0" without checking). v2 **rejected**.
 
@@ -82,6 +81,67 @@ author's copy.
 Humex v4 + thinking vs gemma-v2: +3.2 overall, within the margin (paired SE 3.0). Gemma is better at maths, Humex
 at reasoning and Python, which is why they are routed by question type (below). An earlier figure of +12.1 for
 thinking came from the first 200 questions only, the easier half; the full-set gain is +8.2.
+
+## Base model vs fine-tuned (15 Dec 2026)
+
+Every arm was run on the same home PC. "Base" is the same model with the LoRA switched off for that one request
+(`"adapter": "base"`), so the live adapters were never unloaded. Differences are paired, question by question;
+SE is the paired standard error, and a gap under about 2 SE is treated as a tie.
+
+**Three tests**
+- **400-question benchmark** (the release gate above).
+- **Hard holdout** (`LLM/eval/hard_holdout/`, 600 rows): solving, code tracing, explaining, confirming correct
+  work and Humo-style coaching, on archetypes and instances not in training.
+- **Fresh test** (`LLM/eval/fresh_eval/run_fresh.py`, 600 items no model has seen):
+  300 MalruleLib maths items generated with a new seed (20261215; 91 that matched the published set removed),
+  half "solve" and half "predict the student's wrong answer from one example", plus 300 random rows of the
+  PyMETA test split (classify a real student's Python error into 14 classes). Official prompts and the official
+  PyMETA parser. Both datasets are CC BY-NC, so the items are not in git and are never used for training.
+
+**Gemma 4 E4B: base vs gemma-v2 (live)**
+
+| Test | Base | gemma-v2 | Base − tuned (SE) |
+|---|---|---|---|
+| 400 benchmark | **60.4%** | 50.5% | +9.8 (2.9) |
+| Hard holdout | 73.7% | 73.3% | +0.3 (2.0) — tie |
+| Fresh: MalruleLib solve | **75.3%** | 57.3% | +18.0 (4.1) |
+| Fresh: MalruleLib predict-student | **63.3%** | 28.7% | +34.7 (4.4) |
+| Fresh: PyMETA error type | **54.0%** | 44.3% | +9.7 (2.1) |
+| Fresh overall | **61.7%** | 43.7% | +18.0 (1.9) |
+| Coaching rows (hard holdout) | 36.2% | **52.3%** | |
+| Answer leaks, coaching (of 130) | 8 | **0** | |
+| Median seconds per answer (fresh) | 41.3 | **2.0** | |
+
+**Qwen3.5-4B, thinking on: base vs solver v5 (live)**
+
+| Test | Base | solver v5 | Base − tuned (SE) |
+|---|---|---|---|
+| 400 benchmark | **63.7%** | 57.9% | +5.8 (2.7) |
+| Hard holdout | 76.2% | 72.8% | +3.3 (1.8) — tie |
+| Fresh: MalruleLib solve | 77.3% | 74.7% | +2.7 (2.5) — tie |
+| Fresh: MalruleLib predict-student | 52.0% | 58.7% | −6.7 (4.0) — tie |
+| Fresh: PyMETA error type | **54.0%** | 45.3% | +8.7 (3.2) |
+| Fresh overall | 59.3% | 56.0% | +3.3 (2.0) — tie |
+| Median seconds per answer (fresh) | 36.1 | **15.9** | |
+
+**Qwen3.5-4B as Humo's coach: base vs humex-v6 (live)**
+
+| Test | Base | humex-v6 |
+|---|---|---|
+| Coaching (hard holdout, 130) | 63.8% | **89.2%** |
+| Answer leaks, coaching rows (of 130) | 5 | **3** |
+| Hint leak, drafts (181 cases) | 9 leaks (5.0 per 100) | **0** |
+
+**What this means**
+- On **exact answers**, the fine-tunes do **not** beat their base models. gemma-v2 is clearly worse than base
+  Gemma on the fresh test and the 400 benchmark: it learned to answer in about 2 seconds with no working, which
+  costs accuracy (the predict-student task drops from 63% to 29%). solver v5 ties base Qwen on maths and the hard
+  holdout and is worse on PyMETA.
+- On **tutor behaviour**, the fine-tunes clearly win: humex-v6 coaches far better than base Qwen (89% vs 64%) and
+  leaks less (0 vs 9 drafts in the hint-leak test, 3 vs 5 coaching rows); gemma-v2 coaches better than base Gemma and leaks none, against 8.
+- **Speed**: the fine-tunes answer 2–20× faster, which matters for a live tutor.
+- Honest summary: the fine-tuning bought behaviour and speed, not reasoning. The live routing is unchanged;
+  switching exact solving to a base model with thinking is an open option, not a decision.
 
 ## Answer strategy around the models (`LLM/tutor_agents/strategy.py`)
 
@@ -160,8 +220,10 @@ training files in `train_data_v4.zip` contains any of the 362 held-out questions
    benchmark questions: the Gemma training files (tutor, skills, verified answers) show no overlap. Humex's
    verified answers contain one GSM8K problem that a SocraticTutorData question also uses; filter it out before
    using that file to train Humex.
-4. **Solver v5 weights** are only on the home PC. Push `LLM/humex-solver-v5` (Git LFS) so the live model can be
-   rebuilt by someone else.
+4. **Fine-tuning does not beat the base models at solving.** See "Base model vs fine-tuned" above: the base
+   models answer more exact questions correctly, the fine-tunes are faster and behave better as tutors.
+   A next training round should target behaviour (coaching, short answers, no leaks), not raw accuracy, or
+   route exact solving to the base model with thinking.
 
 ## Training data and licences
 

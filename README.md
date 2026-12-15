@@ -291,6 +291,29 @@ Misconception-Tutor/
 
 ---
 
+## 📈 Model Results: Base vs Fine-Tuned (15 Dec 2026)
+
+Every model was tested on the same questions, with the base model run by switching the LoRA off for that one
+request. Gaps under about 2 standard errors count as a tie. Full tables and method: [LLM/MODELS.md](LLM/MODELS.md).
+
+| Test | Gemma base | **gemma-v2** (live) | Qwen base + thinking | **solver v5** (live) | **humex-v6** (Humo, live) |
+|---|---|---|---|---|---|
+| 400-question benchmark (20 public sets) | 60.4% | 50.5% | 63.7% | 57.9% | — |
+| Hard holdout (600 unseen rows) | 73.7% | 73.3% | 76.2% | 72.8% | — |
+| Fresh test: MalruleLib maths (300, new seed) | 69.3% | 43.0% | 64.7% | 66.7% | — |
+| Fresh test: PyMETA Python errors (300) | 54.0% | 44.3% | 54.0% | 45.3% | — |
+| Coaching like Humo (130) | 36.2% | 52.3% | 63.8% | 40.8% | **89.2%** |
+| Answer leaks, coaching rows (of 130) | 8 | **0** | 5 | 4 | 3 |
+| Answer leaks, hint-leak test (181 drafts) | — | — | 9 | — | **0** |
+| Median seconds per answer | 41 | **2** | 36 | 16 | — |
+
+**Takeaway.** Fine-tuning did not make the models better at exact answers: the base models score the same or
+higher. It did make them better tutors: Humo v6 coaches far better than base Qwen and leaks less (0 vs 9 in the
+hint-leak test), gemma-v2 leaked no answers against 8 for base Gemma, and both live adapters answer 2–20× faster. The app keeps the fine-tuned
+adapters live; using a base model with thinking for exact solving is an open option.
+
+---
+
 ## 🏆 Presentation Highlights for Hackathon Evaluators
 
 1. **Live Cognitive Replay**: Type `1/5` for $1/4 + 1/6$ and watch the tutor explain your exact thought process before you even ask!
