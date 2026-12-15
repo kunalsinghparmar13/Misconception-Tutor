@@ -383,7 +383,7 @@ class PythonCodeDebugger:
                         ),
                         None,
                     )
-                    if target is not None:
+                    if target is not None and isinstance(target.value, ast.BinOp):  # always true; narrows the type
                         adjustment = ast.literal_eval(target.value.right)
                         if isinstance(target.value.op, ast.Add):
                             adjustment = -adjustment
