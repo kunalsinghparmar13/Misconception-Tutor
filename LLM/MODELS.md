@@ -208,10 +208,31 @@ trained from the base model (`run_info.json`: "fresh LoRA") on files with no Eed
 training files in `train_data_v4.zip` contains any of the 362 held-out questions (exact text search), and
 `check_overlap.py` finds no exact or near overlap with `llm_train.jsonl`. So the 22% is not inflated by leakage.
 
+**Base vs fine-tuned vs thinking (16 Dec 2026).** Same test, the RAG question (pick 1 of the 10 retrieved), on the
+141 held-out wrong answers all three runs finished. Arms in `eval_diagnosis.py`: `gemma` (gemma-v2), `gemma_base`
+(LoRA switched off per request) and `gemma_think` (gemma-v2 with thinking on, as the live app runs diagnosis).
+
+| Same 141 cases | Right misconception picked | 95% interval |
+|---|---|---|
+| Search alone, top 1 | 17.7% | |
+| gemma-v2, no thinking | 22.0% | 16-30% |
+| Base Gemma (no LoRA) | 26.2% | 20-34% |
+| **gemma-v2 + thinking (live)** | **29.1%** | 22-37% |
+| Labelled misconception in the 10 shown (ceiling) | 53.9% | |
+
+Paired on the same cases (exact sign test on the cases where only one arm was right):
+
+- thinking vs no thinking: 13 vs 3, **p = 0.02**. Thinking helps; it stays on for diagnosis (`MAIN_THINKING_AGENTS`).
+- base vs gemma-v2 (both without thinking): 8 vs 2, p = 0.11. Base may be better here; not proven at this size.
+- gemma-v2 + thinking vs base: 12 vs 8, p = 0.50. No clear difference.
+
+So the live route (gemma-v2 + thinking) is kept: it is the best measured, though not proven better than base.
+The bigger limit is retrieval: the right misconception is among the 10 shown only 54% of the time.
+
 ## Not proven yet (open work)
 
-1. **Diagnosis accuracy** is now measured (above), but only on Eedi maths questions, and 22% is low in absolute
-   terms. Python bugs have no labelled real-student set yet.
+1. **Diagnosis accuracy** is now measured (above), but only on Eedi maths questions, and 29% (the live route) is
+   low in absolute terms; retrieval caps it at 54%. Python bugs have no labelled real-student set yet.
 2. **Hint-only behaviour** (never leaking the answer) is measured by `LLM/eval/hint_leak/eval_hint_leak.py`
    On 14 Dec 2026 (humex-v6 coach,
    solver v5 reviewer, the 181 cases in `LLM/eval/humo_200/cases.jsonl`, 81 maths and 100 Python):
