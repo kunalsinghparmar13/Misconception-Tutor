@@ -1,26 +1,24 @@
 """
-Tests for Indic Multilingual Socratic Engine and Symbolic Entity Shield.
+Tests for the Indic multilingual tutor and the maths/code protection used during translation.
 """
 
 from backend.indic_tutor import (
-    SymbolicEntityShield,
     INDIC_LANGUAGES,
     localize_tutor_response,
+    protect,
+    restore,
 )
 
 
-def test_symbolic_entity_shield():
-    shield = SymbolicEntityShield()
+def test_maths_and_code_survive_translation_round_trip():
+    """protect()/restore() is what translate_sections uses (the old SymbolicEntityShield duplicate is gone)."""
     raw = "Adding $\\frac{1}{4} + \\frac{1}{6}$ using Python `def add(a, b):` should give 5/12."
-    shielded, vault = shield.shield(raw)
-
-    # Protected tokens should exist
-    assert "__MATH_LATEX_" in shielded or "__FRAC_" in shielded or "__CODE_BLOCK_" in shielded
-    assert len(vault) > 0
-
-    # Unshield should restore exact text
-    unshielded = shield.unshield(shielded, vault)
-    assert unshielded == raw
+    masked, spans = protect(raw)
+    assert spans and "5/12" not in masked and "`def add(a, b):`" not in masked
+    assert restore(masked, spans) == raw
+    # A translation that drops or duplicates a marker is rejected rather than corrupting the maths.
+    assert restore(masked.replace("\u27e60\u27e7", ""), spans) is None
+    assert restore(masked + " \u27e60\u27e7", spans) is None
 
 
 def test_supported_indic_languages():

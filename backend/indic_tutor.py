@@ -26,41 +26,6 @@ INDIC_LANGUAGES = {
 }
 
 
-class SymbolicEntityShield:
-    """Shields mathematical formulas, LaTeX, and code snippets from translation corruption."""
-
-    PATTERNS = [
-        (re.compile(r'(\$\$.*?\$\$|\$.*?\$)', re.DOTALL), '__MATH_LATEX_{idx}__'),
-        (re.compile(r'(```[\s\S]*?```|`[^`]+`)'), '__CODE_BLOCK_{idx}__'),
-        (re.compile(r'(\b\d+\s*/\s*\d+\b)'), '__FRAC_{idx}__'),
-        (re.compile(r'(\bdef\s+[a-zA-Z_]\w*\(.*?\):)'), '__PYDEF_{idx}__'),
-    ]
-
-    def shield(self, text: str) -> Tuple[str, Dict[str, str]]:
-        vault: Dict[str, str] = {}
-        shielded = text
-        counter = 0
-
-        for regex, placeholder in self.PATTERNS:
-            def replacer(match):
-                nonlocal counter
-                token = placeholder.format(idx=counter)
-                vault[token] = match.group(0)
-                counter += 1
-                return token
-            shielded = regex.sub(replacer, shielded)
-
-        return shielded, vault
-
-    def unshield(self, text: str, vault: Dict[str, str]) -> str:
-        for token, original in vault.items():
-            text = text.replace(token, original)
-        return text
-
-
-shield = SymbolicEntityShield()
-
-
 # Misconception Localized Pedagogical Explanations
 LOCALIZED_MISCONCEPTIONS: Dict[str, Dict[str, Dict[str, str]]] = {
     "M1_add_across": {

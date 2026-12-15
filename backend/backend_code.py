@@ -32,6 +32,7 @@ from fractions import Fraction
 from math import lcm
 from typing import Dict, List, Tuple, Optional, Any, Callable
 import logging
+import math
 from backend.db_persistence import commit_sqlite_volume
 from backend import supabase_db
 from backend import gamification
@@ -487,6 +488,41 @@ DEFAULT_BKT_PARAMS = {
 }
 
 
+# Forgetting: mastery that is not practised drifts back toward the prior with time constant tau (days).
+# BKT_DECAY_TAU_DAYS=0 turns it off. Stored p_mastery is never rewritten by decay; decay is applied when the
+# value is read for a new update and when the dashboard computes retention.
+def _decay_tau_days() -> float:
+    try:
+        return max(0.0, float(os.getenv("BKT_DECAY_TAU_DAYS", "30")))
+    except ValueError:
+        return 30.0
+
+
+def _parse_ts(value: Any) -> Optional[datetime]:
+    try:
+        ts = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)  # local timestamps are written in UTC
+
+
+def decay_mastery(p: float, last_updated: Any, now: Any = None, tau_days: Optional[float] = None) -> float:
+    """p_floor + (p - p_floor) * exp(-dt / tau): knowledge above the prior fades, never below it.
+
+    Unknown or future timestamps, tau <= 0, and p at or below the prior return p unchanged.
+    """
+    tau = _decay_tau_days() if tau_days is None else tau_days
+    floor = DEFAULT_BKT_PARAMS["p_init"]
+    then = _parse_ts(last_updated)
+    current = _parse_ts(now) if now is not None else datetime.now(timezone.utc)
+    if tau <= 0 or p <= floor or then is None or current is None:
+        return p
+    dt_days = (current - then).total_seconds() / 86400.0
+    if dt_days <= 0:
+        return p
+    return floor + (p - floor) * math.exp(-dt_days / tau)
+
+
 def get_connection(db_path: Optional[str] = None) -> sqlite3.Connection:
     """Returns connection with Write-Ahead Logging (WAL) mode enabled."""
     path = db_path or DEFAULT_DB_PATH
@@ -773,15 +809,23 @@ def get_learner_dashboard_data(
     evidence = {r["target_misc"]: r["n"] for r in conn.execute(
         "SELECT target_misc, COUNT(*) AS n FROM attempts WHERE learner_id = ? GROUP BY target_misc", (lid,))}
 
+    now_utc = datetime.now(timezone.utc)
     concept_progress = []
+    review_queue = []
     for key, p in mastery.items():
         name, subject = _concept_name(key)
         pct = int(round(p * 100))
+        retention = int(round(decay_mastery(p, last_seen.get(key), now_utc) * 100))
         concept_progress.append({
             "key": key, "name": name, "subject": subject, "mastery_percent": pct, "attempts": evidence.get(key, 0),
             "status": "Mastered" if pct >= 80 else ("Practising" if pct >= 60 else "Needs review"),
+            "retention_percent": retention,  # mastery after forgetting since the last attempt
         })
+        if pct >= 80 and retention < 80:  # was mastered, has faded: worth a quick refresh
+            review_queue.append({"key": key, "name": name, "subject": subject,
+                                 "mastery_percent": pct, "retention_percent": retention})
     concept_progress.sort(key=lambda c: c["mastery_percent"])
+    review_queue.sort(key=lambda c: c["retention_percent"])
 
     slips: Dict[str, Dict[str, Any]] = {}
     for r in conn.execute(
@@ -820,6 +864,7 @@ def get_learner_dashboard_data(
     return {
         "has_activity": bool(total_sessions or total_answers),
         "recommended_practice": recommend(mastery, last_seen, datetime.now(timezone.utc).isoformat()),
+        "review_queue": review_queue,
         "weekly_goal": {
             "completed": week_sessions, "current": week_sessions, "target": weekly_target,
             "percent": int(min(week_sessions, weekly_target) / weekly_target * 100),
@@ -964,10 +1009,11 @@ def _update_bkt_incremental(
 ):
     """Incremental O(1) Bayesian Knowledge Tracing update (Corbett & Anderson 1995), syncing to Supabase."""
     cur = conn.cursor()
-    cur.execute("SELECT p_mastery FROM bkt_states WHERE learner_id = ? AND misc_id = ?", (learner_id, misc_id))
+    cur.execute("SELECT p_mastery, last_updated FROM bkt_states WHERE learner_id = ? AND misc_id = ?", (learner_id, misc_id))
     row = cur.fetchone()
 
-    p_l = row["p_mastery"] if row else DEFAULT_BKT_PARAMS["p_init"]
+    # The prior for this answer is what the learner still knows now, not what they knew at the last attempt.
+    p_l = decay_mastery(float(row["p_mastery"]), row["last_updated"], ts) if row else DEFAULT_BKT_PARAMS["p_init"]
     p_t = DEFAULT_BKT_PARAMS["p_transit"]
     p_s = DEFAULT_BKT_PARAMS["p_slip"]
     p_g = DEFAULT_BKT_PARAMS["p_guess"]
