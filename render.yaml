@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: misconception-tutor
+    name: sikoraai
     runtime: docker
     plan: free
     region: oregon

@@ -14,7 +14,7 @@ pinned: false
 
 *Built for Theme 5: AI That Teaches, Problem 8 at the IIT Bombay Techfest (Perceptron Hackathon).*
 
-**Live app:** https://misconception-tutor-woul.onrender.com (sign up to use the tutor, Humo and the progress check at `/study`).
+**Live app:** https://sikoraai.onrender.com (sign up to use the tutor, Humo and the progress check at `/study`).
 The web app runs on Render's free plan, so the first visit after about 15 idle minutes takes 30–60 seconds to wake.
 The two fine-tuned models run on our own GPU PC; while it is off, the tutor and Humo answer "model offline".
 
