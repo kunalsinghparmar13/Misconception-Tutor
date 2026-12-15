@@ -50,6 +50,9 @@ LLM/unsloth_compiled_cache/
 LLM/tokenizer.json
 LLM/gemma-v3/tokenizer.json
 LLM/humex-v6/tokenizer.json
+LLM/gemma-v4/tokenizer.json
+LLM/humex-debugger-v2/tokenizer.json
+LLM/humex-solver-v5/tokenizer.json
 
 # Runtime data written by the app (training dataset collected from use, local DB)
 data/*.jsonl

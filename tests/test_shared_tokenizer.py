@@ -60,3 +60,29 @@ def test_ensure_tokenizer_refuses_a_different_file(tmp_path):
 
 def test_folder_without_pointer_is_left_alone(tmp_path):
     assert ensure_tokenizer(tmp_path) is False
+
+
+def test_no_two_tracked_tokenizers_are_identical():
+    """A retrained adapter copied into LLM/ brings the base model's tokenizer again; it must become a pointer."""
+    tracked = subprocess.run(["git", "ls-files", "LLM/*tokenizer.json", "LLM/**/tokenizer.json"], cwd=ROOT,
+                             capture_output=True, text=True).stdout.split()
+    if not tracked:
+        pytest.skip("not a git checkout")
+    hashes = {}
+    for rel in tracked:
+        digest = _sha(ROOT / rel)
+        assert digest not in hashes, f"{rel} repeats {hashes[digest]}; run shared_tokenizer.py --dedupe"
+        hashes[digest] = rel
+
+
+def test_dedupe_replaces_repeats_with_pointers(tmp_path):
+    from tutor_agents.shared_tokenizer import dedupe
+
+    for name, body in (("base-a", b"A" * 64), ("copy-a", b"A" * 64), ("base-b", b"B" * 64)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "tokenizer.json").write_bytes(body)
+    changed = dedupe(tmp_path, keep=("base-a",))
+    assert [p.name for p in changed] == ["copy-a"]
+    assert shared_source(tmp_path / "copy-a") == (tmp_path / "base-a" / "tokenizer.json").resolve()
+    (tmp_path / "copy-a" / "tokenizer.json").unlink()
+    assert ensure_tokenizer(tmp_path / "copy-a") and (tmp_path / "copy-a" / "tokenizer.json").read_bytes() == b"A" * 64

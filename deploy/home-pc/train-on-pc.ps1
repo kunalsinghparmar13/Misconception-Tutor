@@ -111,6 +111,9 @@ try {
             if (Test-Path $job.Dest) { Remove-Item $job.Dest -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $job.Dest | Out-Null
             Get-ChildItem $out.FullName -File | Copy-Item -Destination $job.Dest
+            # A new adapter brings its own copy of the base model's 20-30 MB tokenizer.json; point it at the shared copy
+            # instead (see LLM\tutor_agents\shared_tokenizer.py) so the repeat is never committed.
+            & $Python LLM\tutor_agents\shared_tokenizer.py --dedupe
             Remove-Item (Join-Path $Work $job.Ckpt) -Recurse -Force -ErrorAction SilentlyContinue   # checkpoints, ~1-2 GB
             Set-Status "${name}: DONE -> $($job.Dest)"
             $done += $name

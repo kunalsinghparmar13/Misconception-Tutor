@@ -62,7 +62,44 @@ def ensure_tokenizer(folder: str | os.PathLike) -> bool:
     return True
 
 
-if __name__ == "__main__":  # python LLM/tutor_agents/shared_tokenizer.py  -> restore every adapter folder
+def dedupe(root: str | os.PathLike, keep: tuple[str, ...] = ("gemma-v2", "humex", "humex-debugger")) -> list[Path]:
+    """Give every adapter folder whose tokenizer.json repeats another one a pointer instead.
+
+    The copy that stays is the one already pointed to, else a folder named in ``keep``, else the first by name.
+    Returns the folders that got a pointer; their tokenizer.json is left on disk (it is git-ignored) so loading
+    keeps working, but it must not be committed: list it in .gitignore and ``git rm --cached`` it.
+    """
+    root = Path(root)
+    files = [p for p in sorted(root.glob("*/tokenizer.json")) + [root / "tokenizer.json"]
+             if p.exists() and "checkpoint-" not in p.parent.name]
+    pointed = {shared_source(p.parent) for p in root.glob("**/" + POINTER)} - {None}
+    groups: dict[str, list[Path]] = {}
+    for p in files:
+        if not (p.parent / POINTER).exists():
+            groups.setdefault(_sha256(p), []).append(p)
+    changed = []
+    for digest, same in groups.items():
+        canonical = [p for p in files if _sha256(p) == digest and p.resolve() in pointed]
+        canonical = canonical or [p for p in same if p.parent.name in keep] or same[:1]
+        source = canonical[0]
+        for p in same:
+            if p == source:
+                continue
+            spec = {"file": os.path.relpath(source, p.parent).replace(os.sep, "/"), "sha256": digest}
+            (p.parent / POINTER).write_text(json.dumps(spec, indent=1) + "\n", encoding="utf-8")
+            changed.append(p.parent)
+    return changed
+
+
+if __name__ == "__main__":
+    # python LLM/tutor_agents/shared_tokenizer.py            -> restore every adapter folder
+    # python LLM/tutor_agents/shared_tokenizer.py --dedupe   -> replace repeated tokenizer.json files by pointers
+    import sys
+
     root = Path(__file__).resolve().parents[1]
+    if "--dedupe" in sys.argv:
+        for folder in dedupe(root):
+            print(f"{folder.relative_to(root)}: now points to the shared copy; "
+                  f"add LLM/{folder.relative_to(root).as_posix()}/tokenizer.json to .gitignore")
     for p in sorted(root.glob("**/" + POINTER)):
         print(p.parent.relative_to(root), "ok" if ensure_tokenizer(p.parent) else "missing")
