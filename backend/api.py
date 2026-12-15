@@ -15,9 +15,11 @@ import json
 import os
 import uuid
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from flask_compress import Compress
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session, stream_with_context
 
 from backend import answer_keys, auth, explain_back, backend_code, gamification, practice_lab, training_store, indic_tutor
@@ -59,6 +61,59 @@ register_humex(app)
 
 # Initialize database tables on startup
 backend_code.init_db()
+
+
+class _StaticCompressCache:
+    """Compressed copies of static files, kept per process (files only change with a new deploy, which starts a new
+    process). Without this every page load would re-run brotli/gzip on ~2.5 MB, which is slow on a 0.1-CPU free
+    host. Only paths outside /api/ are stored; everything else is compressed on the fly and not kept."""
+
+    def __init__(self, max_items: int = 256):
+        self._items: "OrderedDict[str, bytes]" = OrderedDict()
+        self._max = max_items
+        self._lock = threading.Lock()
+
+    def get(self, key: str):
+        with self._lock:
+            return self._items.get(key)
+
+    def set(self, key: str, value: bytes) -> None:
+        if ";nocache:" in key:
+            return
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self._max:
+                self._items.popitem(last=False)
+
+
+def _compress_cache_key(req) -> str:
+    return f"nocache:{uuid.uuid4()}" if req.path.startswith("/api/") else req.full_path
+
+
+# Text assets only: pages, scripts, styles, SVG and the 3D model. API JSON and the tutor's event stream
+# (text/event-stream) are left alone: no BREACH-style mixing of secrets with reflected input, and the stream
+# must flush as it is written.
+app.config.update(
+    COMPRESS_MIMETYPES=["text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml",
+                        "model/gltf-binary"],
+    COMPRESS_ALGORITHM=["br", "gzip"],
+    COMPRESS_BR_LEVEL=5,       # each file is compressed once per process; 5 keeps that first hit short on a small CPU
+    COMPRESS_LEVEL=6,
+    COMPRESS_STREAMS=True,     # files are sent as streams; the tutor's text/event-stream is not in the list above
+    COMPRESS_CACHE_BACKEND=_StaticCompressCache,
+    COMPRESS_CACHE_KEY=_compress_cache_key,
+)
+Compress(app)
+
+
+@app.before_request
+def _match_compressed_etags():
+    """Flask-Compress tags the ETag of a compressed file with the encoding ("abc:br"). Strip that tag from
+    If-None-Match so the file's own ETag still matches and unchanged files answer 304 instead of 200."""
+    header = request.environ.get("HTTP_IF_NONE_MATCH")
+    if header and (':br"' in header or ':gzip"' in header):
+        request.environ["HTTP_IF_NONE_MATCH"] = header.replace(':br"', '"').replace(':gzip"', '"')
 
 
 _LONG_CACHE_PREFIXES = ("/vendor/",)  # file names carry the version, so they never change in place

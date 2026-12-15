@@ -2,11 +2,14 @@
    Home positions come from mind-data.js. Each particle's displacement from home is simulated on the GPU
    (a spring, plus whatever the pointer does to it), so it always finds its way back. */
 import { calm, loadThree } from './three-kit.js';
-import { count, head, data } from './mind-data.js';
+// The particle data (1.1 MB compressed) is fetched only when the head is actually drawn, and not at all for
+// visitors who asked the browser to save data or are on a 2G connection.
+let count, head, data;
+const net = navigator.connection, lowData = !!(net && (net.saveData || /(^|-)2g$/.test(net.effectiveType || '')));
 
 const story = document.getElementById('story'), box = story?.querySelector('.story-view');
 const first = box?.querySelector('.chapter');
-if (box && first) start().catch(e => console.warn('The particle head is not shown.', e));
+if (box && first && !lowData) start().catch(e => console.warn('The particle head is not shown.', e));
 
 function decode() {
   const raw = Uint8Array.from(atob(data), c => c.charCodeAt(0)), n = count;
@@ -39,7 +42,8 @@ const PLACE = `
   }`;
 
 async function start() {
-  const THREE = await loadThree();
+  const [THREE, mind] = await Promise.all([loadThree(), import('./mind-data.js')]);
+  ({ count, head, data } = mind);
   const d = decode(), phone = innerWidth < 700;
   const canvas = document.createElement('canvas'); canvas.id = 'mind-canvas'; canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', 'A human bust, head to collarbones, made of thousands of drifting points of light');
