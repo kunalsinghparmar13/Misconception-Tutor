@@ -21,9 +21,9 @@ services:
       # Protects /api/llm/dataset*, /api/memory/sessions and /api/security/audit.
       - key: ADMIN_TOKEN
         generateValue: true
-      # Server-side key from Supabase (Project settings -> API keys -> secret). Without it, graded mastery and
-      # practice progress are kept only in the container's SQLite file, which Render's free plan wipes on every
-      # restart, redeploy and wake from sleep.
+      # Server-side key from Supabase (Project settings -> API keys -> secret). With it, every signed-in learner's
+      # progress is copied to Supabase and restored after restarts (backend/cloud_sync.py). Without it, progress
+      # lives only in the container's SQLite file, which Render's free plan wipes on every restart and redeploy.
       - key: SUPABASE_SECRET_KEY
         sync: false
       # Render sits behind one proxy; the app takes the client IP from it (rate limits, admin checks).

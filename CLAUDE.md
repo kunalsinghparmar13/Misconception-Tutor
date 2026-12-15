@@ -7,6 +7,7 @@
 - Learner id comes only from g.user (_current_learner_id); never from request bodies
 - Learner code runs only via backend/sandbox.py; don't weaken check_source or the audit hook
 - Supabase: learner token for reads; secret key only for server-graded writes; new tables need RLS + tests/test_rls_migrations.py
+- Learner tables are mirrored to Supabase learner_records (server-only) by SQLite triggers: a new learner table goes in backend/cloud_sync.TABLES and the migration's kind check
 - LLM_ONLY_MODEL is read only by llm_engine.llm_only(); training runs offline in LLM/train/, never in the app
 - Browser scripts are self-hosted in "UI and UX/vendor/" with integrity hashes (see its README); the only external script path is Pyodide (PYODIDE_CDN in backend/security/middleware.py)
 - Mastery: backend_code.update_bkt; mistake rules: BUGS_ADD/BUGS_DIV + EXPLANATIONS

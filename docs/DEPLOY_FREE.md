@@ -39,11 +39,13 @@ If the PC is off or asleep, the app has no model and answers 503 until it is bac
 
 Render's free tier sleeps after idle (about 30-60 s wake-up). Any Docker host works too: `docker compose up --build`.
 
-**Where learner data lives.** The app writes to a SQLite file inside the container. Free hosts (Render, Koyeb,
-Cloud Run) throw that file away on every restart, redeploy and wake from sleep. With `SUPABASE_SECRET_KEY` set,
-mastery (`bkt_states`) and practice attempts are also saved to Supabase and survive; XP, streaks, session history,
-explain-back history and notifications are still local only. For those to survive, run on a host with a persistent
-disk and point `TUTOR_DB_PATH` at it. The app logs a warning at start-up in production when the key is missing.
+**Where learner data lives.** The app reads and writes a SQLite file inside the container, and free hosts (Render,
+Koyeb, Cloud Run) throw that file away on every restart, redeploy and wake from sleep. With `SUPABASE_SECRET_KEY`
+set, every change a signed-in learner makes (answers, practice, mastery, XP, streaks, daily challenges, explain-back,
+tutor sessions, notifications and issued practice keys) is also copied to the Supabase table `learner_records`
+within a few seconds, and is put back into SQLite on that learner's first request after a restart
+(`backend/cloud_sync.py`). Apply the migration `supabase/migrations/20261216120000_learner_records.sql` first.
+Without the key, progress is local only and the app logs a warning at start-up in production.
 
 ## 3. Environment variables
 
@@ -62,9 +64,9 @@ disk and point `TUTOR_DB_PATH` at it. The app logs a warning at start-up in prod
 | `LLM_BACKEND_TIMEOUT` | app | Seconds to wait for the model (default 180) |
 | `LLM_LOCAL_MODEL` | app | `1` loads the model inside the app (GPU host only) |
 | `ADMIN_TOKEN`, `APP_ENV` | app | `APP_ENV=production` hardens defaults and refuses to start unless `ADMIN_TOKEN` is at least 16 characters (Render generates one; for Docker put it in `.env`) |
-| `SUPABASE_SECRET_KEY` | app | Server key for graded writes to Supabase (mastery, practice). Without it that progress is local only |
+| `SUPABASE_SECRET_KEY` | app | Server key for Supabase writes: graded scores and the copy of every signed-in learner's data that survives restarts. Without it progress is local only |
 | `TRUST_PROXY_HOPS` | app | Proxies in front of the app (default 1, max 3); used for rate limits and admin checks |
-| `TUTOR_DB_PATH` | app | SQLite file; put it on a persistent disk to keep XP, streaks and history across restarts |
+| `TUTOR_DB_PATH` | app | Local SQLite file (a working copy; Supabase keeps the durable one when the key is set) |
 | `BKT_DECAY_TAU_DAYS` | app | Forgetting curve for mastery in days (default 30, `0` = off) |
 
 ## 4. Troubleshooting

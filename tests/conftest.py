@@ -23,6 +23,7 @@ os.environ["TUTOR_DB_PATH"] = os.path.join(_TEST_DATA, "tutor.db")
 os.environ.setdefault("TUTOR_TRAINING_DIR", os.path.join(_TEST_DATA, "training"))
 os.environ["SUPABASE_URL"] = "http://127.0.0.1:9"
 os.environ.pop("SUPABASE_SECRET_KEY", None)
+os.environ["CLOUD_SYNC_BACKGROUND"] = "0"  # tests call backend.cloud_sync.flush() themselves
 os.environ.pop("LLM_LOCAL_MODEL", None)
 
 import pytest  # noqa: E402

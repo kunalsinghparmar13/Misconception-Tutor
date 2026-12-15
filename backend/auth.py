@@ -80,8 +80,8 @@ def check_deployment_config() -> None:
         raise RuntimeError("APP_ENV=production needs ADMIN_TOKEN (at least 16 characters) to protect admin routes.")
     if not os.getenv("SUPABASE_SECRET_KEY", "").strip():
         # Not fatal (the app works), but on hosts with a throwaway disk all progress vanishes on restart.
-        log.warning("SUPABASE_SECRET_KEY is not set: graded mastery and practice progress are stored only in the "
-                    "local SQLite file (%s), which free hosts wipe on every restart.",
+        log.warning("SUPABASE_SECRET_KEY is not set: learner progress is stored only in the local SQLite file "
+                    "(%s), which free hosts wipe on every restart; nothing is copied to Supabase.",
                     os.getenv("TUTOR_DB_PATH", "default path"))
 
 

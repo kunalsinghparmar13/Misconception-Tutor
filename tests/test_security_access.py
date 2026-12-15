@@ -105,21 +105,26 @@ def test_practice_problems_belong_to_the_learner_they_were_issued_to(signed_in):
 
 
 def test_learner_requests_never_use_the_server_secret_key(signed_in, monkeypatch):
-    """Anonymous or forged requests can't make the server call Supabase with its secret key."""
+    """Anonymous or forged requests can't make the server call Supabase with its secret key. The one secret-key
+    read a signed-in request can cause is restoring that same learner's own saved rows (backend/cloud_sync.py)."""
     monkeypatch.setenv("SUPABASE_SECRET_KEY", "server-secret")
     calls = []
 
     def record(url, **kw):
-        calls.append(kw.get("headers", {}))
+        calls.append((url, kw.get("headers", {}), kw.get("params") or {}))
         raise ConnectionError("offline in tests")
 
     with patch("requests.get", side_effect=record), patch("requests.delete", side_effect=record), \
             patch("requests.patch", side_effect=record):
         signed_in.get("/api/learner/sessions/abc")  # no token: refused before any call
         signed_in.delete("/api/learner/sessions/abc")
+        assert calls == []
         signed_in.get("/api/learner/sessions", headers=H("alice-token"))
         signed_in.post("/api/notifications/read", json={"id": "all"}, headers=H("alice-token"))
-    assert calls and all("server-secret" not in str(h) for h in calls)
+    assert calls
+    for url, headers, params in calls:
+        if "server-secret" in str(headers):
+            assert url.endswith("/rest/v1/learner_records") and params.get("user_id") == f"eq.{ALICE}", url
 
 
 # ------------------------------------------------------------------------------------------- grading and XP

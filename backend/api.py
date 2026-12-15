@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional, Tuple
 from flask_compress import Compress
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session, stream_with_context
 
-from backend import answer_keys, auth, diagnosis, explain_back, study, backend_code, gamification, practice_lab, training_store, indic_tutor
+from backend import answer_keys, auth, cloud_sync, diagnosis, explain_back, study, backend_code, gamification, practice_lab, training_store, indic_tutor
 from backend.llm_engine import llm_engine, llm_only
 from backend.security.guard import prompt_guard
 from backend.security.sanitizer import (
@@ -148,7 +148,22 @@ def require_sign_in():
     if not user:
         return jsonify({"error": "Please sign in to use the tutor.", "status": "unauthenticated"}), 401
     g.user = user
+    # After a restart on a host that wipes its disk, put this learner's saved rows back before anything reads them.
+    try:
+        cloud_sync.ensure_hydrated(str(user.get("id") or ""))
+    except cloud_sync.RestoreUnavailable:
+        return jsonify({"error": "We're loading your saved progress. Please try again in a few seconds.",
+                        "status": "restoring"}), 503
     return None
+
+
+@app.after_request
+def push_learner_changes(response):
+    """Signed-in requests may have written learner rows; the background thread sends them to Supabase."""
+    user = getattr(g, "user", None)
+    if user and not user.get("anonymous"):
+        cloud_sync.kick()
+    return response
 
 
 def _anonymous_learner_id() -> str:

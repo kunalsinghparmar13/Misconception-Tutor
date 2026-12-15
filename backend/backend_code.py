@@ -627,6 +627,10 @@ def init_db(db_path: Optional[str] = None) -> None:
 
         from backend import answer_keys
         answer_keys.init_table(conn)
+
+        # Capture changes to signed-in learners' rows so they survive a wiped disk (backend/cloud_sync.py)
+        from backend import cloud_sync
+        cloud_sync.install(conn)
     conn.execute("PRAGMA wal_checkpoint(FULL)")
     conn.close()
     commit_sqlite_volume()

@@ -167,3 +167,32 @@ def test_learner_cannot_delete_someone_elses_session(db, learners):
     alice, bob = learners
     db("delete from public.tutor_sessions", "authenticated", bob)
     assert db(f"select count(*) from public.tutor_sessions where user_id = '{alice}'").stdout.strip() == "1"
+
+
+# ------------------------------------------------------------------------------- learner_records (server-only)
+
+def test_learner_records_are_server_only(db, learners):
+    """It holds handed-out answer keys, so no learner (or visitor) may read or write it, even their own rows."""
+    alice, _ = learners
+    db(f"""insert into public.learner_records (user_id, kind, record_key, payload)
+           values ('{alice}', 'answer_keys', 'practice_1', '{{"answer": "5/6"}}')
+           on conflict (user_id, kind, record_key) do update set payload = excluded.payload;""")
+    for role, uid in (("authenticated", alice), ("anon", "")):
+        for sql in ("select payload from public.learner_records",
+                    f"insert into public.learner_records (user_id, kind, record_key) values ('{alice}', 'learner_xp', 'x')",
+                    "update public.learner_records set deleted = true",
+                    "delete from public.learner_records"):
+            out = db(sql, role, uid, check=False)
+            assert out.returncode != 0 and "permission denied" in out.stderr, (role, sql)
+    assert db("select count(*) from public.learner_records where not deleted").stdout.strip() == "1"
+
+
+def test_learner_records_reject_unknown_kinds_and_cascade_with_the_user(db):
+    temp = "00000000-0000-4000-8000-00000000abcd"
+    db(f"insert into auth.users (id) values ('{temp}') on conflict do nothing;")
+    bad = db(f"insert into public.learner_records (user_id, kind, record_key) values ('{temp}', 'profiles', 'x')",
+             check=False)
+    assert bad.returncode != 0 and "check" in bad.stderr.lower()
+    db(f"insert into public.learner_records (user_id, kind, record_key) values ('{temp}', 'xp_log', 'a:1')")
+    db(f"delete from auth.users where id = '{temp}'")
+    assert db(f"select count(*) from public.learner_records where user_id = '{temp}'").stdout.strip() == "0"
