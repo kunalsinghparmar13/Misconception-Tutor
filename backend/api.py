@@ -218,6 +218,12 @@ def vendor_script(name):
     return send_from_directory(UI_DIR / "vendor", name, mimetype="text/javascript")
 
 
+@app.get("/study")
+def study_page():
+    """Progress check: pretest, practice, posttest, results (backend/study.py grades on the server)."""
+    return send_from_directory(UI_DIR, "study.html")
+
+
 @app.get("/login")
 def login_page():
     """Sign-in and sign-up page."""

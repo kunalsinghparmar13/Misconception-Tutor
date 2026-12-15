@@ -134,3 +134,10 @@ def test_study_flow_and_report(client):
 
 def test_study_rejects_a_bad_phase(client):
     assert client.post("/api/study/test", json={"phase": "mid"}).status_code == 400
+
+
+def test_study_page_is_served_and_carries_no_answers(client):
+    r = client.get("/study")
+    assert r.status_code == 200 and b"/ex/study.js" in r.data
+    js = client.get("/ex/study.js").data.decode()
+    assert "/api/study/test" in js and "correct" not in js.replace("correctly", "")   # grading stays on the server

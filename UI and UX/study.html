@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f3f2ee">
+<title>Progress check · Sikora AI</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ex/study.css">
+<script src="/ex/prefs.js"></script>
+<script src="/ex/i18n.js"></script>
+</head>
+<body>
+<header class="st-top">
+  <a class="st-back" href="/">← Back to Sikora</a>
+  <label class="st-lang"><span aria-hidden="true">🌐</span>
+    <select id="teaching-lang-select" aria-label="Select Teaching Language">
+      <option value="en">English</option><option value="hi">हिन्दी (Hindi)</option><option value="hinglish">Hinglish</option>
+      <option value="bn">বাংলা (Bengali)</option><option value="te">తెలుగు (Telugu)</option><option value="mr">मराठी (Marathi)</option>
+      <option value="ta">தமிழ் (Tamil)</option><option value="gu">ગુજરાતી (Gujarati)</option><option value="kn">ಕನ್ನಡ (Kannada)</option>
+      <option value="ml">മലയാളം (Malayalam)</option><option value="pa">ਪੰਜਾਬੀ (Punjabi)</option><option value="or">ଓଡ଼ିଆ (Odia)</option>
+      <option value="ur">اردو (Urdu)</option>
+    </select>
+  </label>
+</header>
+
+<main class="st-main">
+  <!-- Overview: the four steps and where the learner is -->
+  <section id="st-home" class="st-card" hidden>
+    <p class="st-eyebrow">Progress check</p>
+    <h1>Does practice fix the mistake?</h1>
+    <p class="st-lead">Take a short test, practise fractions, then take a second test with new questions. Comparing the two shows whether your mistakes went down.</p>
+    <ol class="st-steps">
+      <li id="step-pre"><span class="st-num">1</span><div><b>Pretest</b><p>6 fraction questions. You will not see right or wrong until the end.</p></div><span class="st-badge" id="badge-pre"></span></li>
+      <li id="step-practice"><span class="st-num">2</span><div><b>Practise</b><p>Do a few rounds of fraction practice in Sikora. Aim for at least 10 questions.</p></div><a class="st-link" href="/">Open practice</a></li>
+      <li id="step-post"><span class="st-num">3</span><div><b>Posttest</b><p>6 new questions of the same kind, including 2 in a form you did not practise.</p></div><span class="st-badge" id="badge-post"></span></li>
+      <li id="step-results"><span class="st-num">4</span><div><b>Your results</b><p>See how your score and your mistakes changed.</p></div></li>
+    </ol>
+    <div class="st-actions">
+      <button type="button" class="st-btn" id="btn-pre">Start pretest</button>
+      <button type="button" class="st-btn" id="btn-post" disabled>Start posttest</button>
+      <button type="button" class="st-btn st-ghost" id="btn-results" disabled>See results</button>
+    </div>
+    <p class="st-note" id="st-note"></p>
+  </section>
+
+  <!-- One question at a time -->
+  <section id="st-test" class="st-card" hidden>
+    <div class="st-test-head">
+      <p class="st-eyebrow" id="test-label"></p>
+      <p class="st-count" id="test-count"></p>
+    </div>
+    <div class="st-bar" aria-hidden="true"><i id="test-bar"></i></div>
+    <p class="st-question" id="test-question" data-no-i18n></p>
+    <form id="test-form" autocomplete="off">
+      <label for="test-answer" class="st-label">Your answer, as a fraction like 5/12</label>
+      <input id="test-answer" class="st-input" inputmode="text" maxlength="20" placeholder="e.g. 5/12" data-no-i18n>
+      <div class="st-actions">
+        <button type="submit" class="st-btn" id="btn-next">Next</button>
+        <button type="button" class="st-btn st-ghost" id="btn-skip">I don't know</button>
+      </div>
+      <p class="st-error" id="test-error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Results -->
+  <section id="st-results" class="st-card" hidden>
+    <p class="st-eyebrow">Your results</p>
+    <h1 id="res-title">Before and after practice</h1>
+    <div class="st-table" role="table" aria-label="Pretest and posttest scores">
+      <div class="st-row st-row-head" role="row"><span role="columnheader">Measure</span><span role="columnheader">Pretest</span><span role="columnheader">Posttest</span><span role="columnheader">Change</span></div>
+      <div id="res-rows"></div>
+    </div>
+    <p class="st-note" id="res-note"></p>
+    <div class="st-actions">
+      <button type="button" class="st-btn st-ghost" id="btn-home">Back to the steps</button>
+      <a class="st-btn" href="/">Keep practising</a>
+    </div>
+  </section>
+
+  <p class="st-loading" id="st-loading">Loading…</p>
+</main>
+
+<script src="/vendor/supabase-js-2.118.0.umd.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK"></script>
+<script src="/config.js"></script>
+<script src="/auth.js"></script>
+<script src="/ex/study.js"></script>
+</body>
+</html>

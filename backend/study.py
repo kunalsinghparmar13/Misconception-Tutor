@@ -162,8 +162,11 @@ def learner_result(conn, learner_id: str) -> Dict[str, Any]:
         tests.setdefault(item.get("phase", ""), {}).setdefault(item.get("test_id", ""), []).append(item)
     out: Dict[str, Any] = {}
     for phase in PHASES:
-        latest = list(tests.get(phase, {}).values())
-        out[phase] = _score(latest[-1]) if latest else None
+        runs = list(tests.get(phase, {}).values())
+        # The latest finished test; a retake left half-done does not hide an earlier finished one.
+        finished = [r for r in runs if all("is_correct" in i for i in r)]
+        chosen = finished[-1] if finished else (runs[-1] if runs else None)
+        out[phase] = _score(chosen) if chosen else None
     if out["pre"] and out["post"] and out["pre"]["accuracy"] is not None and out["post"]["accuracy"] is not None:
         out["gain"] = round(out["post"]["accuracy"] - out["pre"]["accuracy"], 3)
     return out

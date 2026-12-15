@@ -21,3 +21,4 @@
 .notif-popover{background:var(--white);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);color:var(--ink)}
 .lib-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.lib-card{padding:16px;border-radius:18px}
 .t-view .lib-card [class*=subject],.t-view .lib-card span{white-space:nowrap}
+.study-cta{display:inline-flex;margin-top:12px;padding:9px 16px;border-radius:999px;border:1px solid var(--line);background:var(--white);color:var(--deep);font:600 14px var(--body);text-decoration:none}.study-cta:hover{background:var(--mist)}
