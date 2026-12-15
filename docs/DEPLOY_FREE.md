@@ -34,10 +34,16 @@ If the PC is off or asleep, the app has no model and answers 503 until it is bac
 
 ## 2. Host the web app (Render free)
 1. Push the repo to GitHub, then on render.com choose **New -> Blueprint** and select it (`render.yaml` is included).
-2. Set the secret env vars: `LLM_BACKEND_URL`, `LLM_BACKEND_TOKEN`. `ADMIN_TOKEN` is generated for you.
+2. Set the secret env vars: `LLM_BACKEND_URL`, `LLM_BACKEND_TOKEN` and `SUPABASE_SECRET_KEY`. `ADMIN_TOKEN` is generated for you.
 3. Open the `/api/health` URL. `"loaded": true` means the app can reach your model.
 
 Render's free tier sleeps after idle (about 30-60 s wake-up). Any Docker host works too: `docker compose up --build`.
+
+**Where learner data lives.** The app writes to a SQLite file inside the container. Free hosts (Render, Koyeb,
+Cloud Run) throw that file away on every restart, redeploy and wake from sleep. With `SUPABASE_SECRET_KEY` set,
+mastery (`bkt_states`) and practice attempts are also saved to Supabase and survive; XP, streaks, session history,
+explain-back history and notifications are still local only. For those to survive, run on a host with a persistent
+disk and point `TUTOR_DB_PATH` at it. The app logs a warning at start-up in production when the key is missing.
 
 ## 3. Environment variables
 
@@ -55,7 +61,11 @@ Render's free tier sleeps after idle (about 30-60 s wake-up). Any Docker host wo
 | `PRACTICE_COUNT` | app | Practice problems per answer (default 3 in fast mode, else 6) |
 | `LLM_BACKEND_TIMEOUT` | app | Seconds to wait for the model (default 180) |
 | `LLM_LOCAL_MODEL` | app | `1` loads the model inside the app (GPU host only) |
-| `ADMIN_TOKEN`, `APP_ENV` | app | Protect admin routes; `production` hardens defaults |
+| `ADMIN_TOKEN`, `APP_ENV` | app | `APP_ENV=production` hardens defaults and refuses to start unless `ADMIN_TOKEN` is at least 16 characters (Render generates one; for Docker put it in `.env`) |
+| `SUPABASE_SECRET_KEY` | app | Server key for graded writes to Supabase (mastery, practice). Without it that progress is local only |
+| `TRUST_PROXY_HOPS` | app | Proxies in front of the app (default 1, max 3); used for rate limits and admin checks |
+| `TUTOR_DB_PATH` | app | SQLite file; put it on a persistent disk to keep XP, streaks and history across restarts |
+| `BKT_DECAY_TAU_DAYS` | app | Forgetting curve for mastery in days (default 30, `0` = off) |
 
 ## 4. Troubleshooting
 - Banner says "model offline": the PC is off, asleep, or its models stopped. Run `start-models.ps1` again.
@@ -66,7 +76,8 @@ Render's free tier sleeps after idle (about 30-60 s wake-up). Any Docker host wo
 
 The image reads `PORT` from the host, so the same `Dockerfile` works unchanged on Render, Koyeb, Fly.io, Google Cloud Run
 and Railway (free tiers and limits change - check each). On every host you only set the variables in `.env.example`:
-`LLM_BACKEND_URL`, `LLM_BACKEND_TOKEN` and `ADMIN_TOKEN` (plus `APP_ENV=production`, `LLM_ONLY_MODEL=1`).
+`LLM_BACKEND_URL`, `LLM_BACKEND_TOKEN`, `ADMIN_TOKEN` (16+ characters, required) and `SUPABASE_SECRET_KEY`
+(plus `APP_ENV=production`, `LLM_ONLY_MODEL=1`).
 
 - **Render:** New -> Blueprint -> pick this repo (uses `render.yaml`), then paste the two model values when asked.
 - **Anywhere else:** create a web service from the GitHub repo using the `Dockerfile`, set the health check path to `/api/health`,

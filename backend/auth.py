@@ -16,6 +16,7 @@ AUTH_REQUIRED             "0" turns the sign-in check off for offline developmen
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -23,6 +24,8 @@ from collections import OrderedDict
 from typing import Any, Dict, Optional, Tuple
 
 import requests
+
+log = logging.getLogger(__name__)
 
 DEFAULT_SUPABASE_URL = "https://elqvhkhtoucovwdnjylp.supabase.co"
 DEFAULT_PUBLISHABLE_KEY = "sb_publishable_3Vz1SUNeQ1ddZlEetiCCqA_hf5QpN1_"
@@ -75,6 +78,11 @@ def check_deployment_config() -> None:
         raise RuntimeError("AUTH_REQUIRED=0 is not allowed when APP_ENV=production.")
     if len(os.getenv("ADMIN_TOKEN", "").strip()) < 16:
         raise RuntimeError("APP_ENV=production needs ADMIN_TOKEN (at least 16 characters) to protect admin routes.")
+    if not os.getenv("SUPABASE_SECRET_KEY", "").strip():
+        # Not fatal (the app works), but on hosts with a throwaway disk all progress vanishes on restart.
+        log.warning("SUPABASE_SECRET_KEY is not set: graded mastery and practice progress are stored only in the "
+                    "local SQLite file (%s), which free hosts wipe on every restart.",
+                    os.getenv("TUTOR_DB_PATH", "default path"))
 
 
 def bearer_token(header: Optional[str]) -> Optional[str]:

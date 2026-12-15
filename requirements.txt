@@ -1,8 +1,11 @@
-flask
-gunicorn
-requests
-pytest
+# Runtime dependencies for the web app (the Docker image installs only these).
+# Pinned to the versions the full test suite passes with on Python 3.11 (the image's Python).
+flask==3.1.3
+werkzeug==3.1.9
+gunicorn==27.0.1
+requests==2.34.2
+flask-compress==1.18
 langgraph==1.2.17
-langchain-core>=1.7,<1.8
-sympy>=1.13
-elevenlabs>=2.0,<3   # Humex studio voice (backend/humex/tts.py); imported only when a key is set
+langchain-core==1.7.7
+sympy==1.14.0
+elevenlabs==2.83.0   # Humex studio voice (backend/humex/tts.py); imported only when a key is set

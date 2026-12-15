@@ -25,3 +25,12 @@ LLM/**/tokenizer.json
 LLM/train
 LLM/eval/*/sets
 requirements-train.txt
+# Never bake local secrets, local data or tool caches into the image
+.env
+.env.*
+!.env.example
+data/
+.mypy_cache
+.ruff_cache
+.github
+requirements-dev.txt
