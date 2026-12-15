@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional, Tuple
 from flask_compress import Compress
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session, stream_with_context
 
-from backend import answer_keys, auth, explain_back, backend_code, gamification, practice_lab, training_store, indic_tutor
+from backend import answer_keys, auth, diagnosis, explain_back, study, backend_code, gamification, practice_lab, training_store, indic_tutor
 from backend.llm_engine import llm_engine, llm_only
 from backend.security.guard import prompt_guard
 from backend.security.sanitizer import (
@@ -335,11 +335,23 @@ def get_next_problem():
     difficulty = min(3, max(1, int(request.args.get("difficulty", 1))))
     rules = backend_code.BUGS_ADD if operation == "fraction_add" else backend_code.BUGS_DIV
     target_misc = request.args.get("target_misc")
-    if target_misc not in rules:
-        masteries = backend_code.get_bkt_masteries(learner_id)
-        target_misc = min(rules, key=lambda b: masteries.get(b, backend_code.DEFAULT_BKT_PARAMS["p_init"]))
-
-    problem = backend_code.generate_targeted_problem(target_misc, difficulty=difficulty)
+    strategy = "probe" if request.args.get("strategy") == "probe" else "weakest"
+    masteries = backend_code.get_bkt_masteries(learner_id)
+    probe_gain = None
+    if strategy == "probe":
+        # Ask the question whose answer best tells the likely misconceptions apart (expected information gain).
+        conn = backend_code.get_connection()
+        post = diagnosis.posterior(operation, diagnosis.learner_observations(conn, learner_id, operation), masteries)
+        conn.close()
+        problem, probe_gain = diagnosis.choose_probe(
+            post, operation, backend_code.generate_candidate_batch(24, difficulty=difficulty, operation=operation))
+        target_misc = diagnosis.summary(post)["most_likely"]
+        if target_misc not in rules:
+            target_misc = problem["target"] if problem.get("target") in rules else next(iter(rules))
+    else:
+        if target_misc not in rules:
+            target_misc = min(rules, key=lambda b: masteries.get(b, backend_code.DEFAULT_BKT_PARAMS["p_init"]))
+        problem = backend_code.generate_targeted_problem(target_misc, difficulty=difficulty)
     conn = backend_code.get_connection()
     with conn:
         problem_id = answer_keys.issue(conn, learner_id, "fraction", {
@@ -352,12 +364,38 @@ def get_next_problem():
                     "difficulty": problem["difficulty"]},
         "adaptive_target": target_misc,
         "difficulty": difficulty,
+        "strategy": strategy,
+        "expected_information_gain_bits": None if probe_gain is None else round(probe_gain, 3),
     })
+
+
+@app.get("/api/diagnosis/posterior")
+def get_diagnosis_posterior():
+    """How likely each fraction misconception is for this learner, from their recent diagnosed answers."""
+    learner_id = _current_learner_id()
+    operation = "fraction_div" if request.args.get("operation") == "fraction_div" else "fraction_add"
+    conn = backend_code.get_connection()
+    obs = diagnosis.learner_observations(conn, learner_id, operation)
+    conn.close()
+    post = diagnosis.posterior(operation, obs, backend_code.get_bkt_masteries(learner_id))
+    return jsonify({"operation": operation, "answers_used": len(obs), **diagnosis.summary(post)})
 
 
 # ==============================================================================
 # SECTION 4: COGNITIVE DIAGNOSIS & REPLAY ENGINE
 # ==============================================================================
+
+def _posterior_after_answer(learner_id: str, operation: str) -> Dict[str, Any]:
+    """The learner's posterior over misconceptions including the answer just logged (empty dict on any error)."""
+    try:
+        conn = backend_code.get_connection()
+        obs = diagnosis.learner_observations(conn, learner_id, operation)
+        conn.close()
+        return {"answers_used": len(obs), **diagnosis.summary(
+            diagnosis.posterior(operation, obs, backend_code.get_bkt_masteries(learner_id)))}
+    except Exception:  # noqa: BLE001 - the diagnosis reply must not fail because of the posterior
+        return {}
+
 
 @app.post("/api/diagnose")
 def diagnose_answer():
@@ -422,6 +460,7 @@ def diagnose_answer():
         "detected_misc": detected_misc,
         "candidate_misconceptions": candidates,
         "confidence": confidence,
+        "diagnosis": _posterior_after_answer(learner_id, operation),
         "explanation": explanation_meta,
         "cognitive_replay": replay,
         "correct_answer": correct_answer if (is_correct or key["attempts"] >= 1) else None,
@@ -459,6 +498,55 @@ def get_practice_progress():
         "learner_id": learner_id,
         **backend_code.get_practice_progress(learner_id),
     })
+
+
+@app.post("/api/study/test")
+def start_study_test():
+    """Start a pre- or posttest (6 items: 4 near, 2 transfer). Answers stay on the server."""
+    learner_id = _current_learner_id()
+    phase = str((request.get_json(silent=True) or {}).get("phase", "")).strip().lower()
+    if phase not in study.PHASES:
+        return jsonify({"error": "phase must be 'pre' or 'post'."}), 400
+    conn = backend_code.get_connection()
+    with conn:
+        test = study.start_test(conn, learner_id, phase)
+    conn.close()
+    return jsonify(test)
+
+
+@app.post("/api/study/answer")
+def submit_study_answer():
+    """Record one test answer (graded on the server; no feedback until the test is over)."""
+    learner_id = _current_learner_id()
+    data = request.get_json(silent=True) or {}
+    item_id = sanitize_input_text(str(data.get("item_id", "")), max_length=80)
+    answer = sanitize_math_answer(str(data.get("answer", "")).strip())
+    if not item_id or not answer:
+        return jsonify({"error": "item_id and answer are required."}), 400
+    conn = backend_code.get_connection()
+    with conn:
+        result = study.submit_answer(conn, learner_id, item_id, answer)
+    conn.close()
+    return jsonify(result), (404 if "error" in result else 200)
+
+
+@app.get("/api/study/me")
+def get_study_result():
+    """This learner's pre- and posttest scores."""
+    learner_id = _current_learner_id()
+    conn = backend_code.get_connection()
+    result = study.learner_result(conn, learner_id)
+    conn.close()
+    return jsonify(result)
+
+
+@app.get("/api/study/report")
+def get_study_report():
+    """Pre/post change across all learners (admin token required: it covers every learner)."""
+    conn = backend_code.get_connection()
+    result = study.report(conn)
+    conn.close()
+    return jsonify(result)
 
 
 @app.get("/api/teacher/analytics")

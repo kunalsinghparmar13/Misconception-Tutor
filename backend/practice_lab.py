@@ -178,6 +178,132 @@ _PY_TASKS: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
+# ----------------------------------------------------------------------------- Python templates
+# Each template makes a fresh exercise (names, numbers and shape vary) with the same underlying mistake. The expected
+# output is never typed by hand: the reference solution is run in the sandbox with the tests, so it is always right.
+
+def _tpl_recursion(rng: random.Random) -> Dict[str, Any]:
+    name = rng.choice(["total", "add_up", "sum_to", "running_sum"])
+    kind = rng.choice(["sum", "product", "digits", "power"])
+    if kind == "sum":
+        body, base, about = f"n + {name}(n - 1)", "0", "1 + 2 + ... + n (and 0 when n is 0)"
+        calls = sorted(rng.sample(range(0, 15), 3))
+        sig = "n"
+    elif kind == "product":
+        name = rng.choice(["factorial", "fact", "product_to"])
+        body, base, about = f"n * {name}(n - 1)", "1", "n! = 1 × 2 × ... × n (and 1 when n is 0)"
+        calls = sorted(rng.sample(range(0, 9), 3))
+        sig = "n"
+    elif kind == "digits":
+        name = rng.choice(["count_digits", "digit_count", "num_digits"])
+        return _py_task(
+            f"Count the digits with {name}",
+            f"{name}(n) should return how many digits the positive whole number n has. It never stops. Fix it.",
+            f"def {name}(n):\n    return 1 + {name}(n // 10)\n",
+            f"def {name}(n):\n    if n < 10:\n        return 1\n    return 1 + {name}(n // 10)\n",
+            "".join(f"print({name}({v}))\n" for v in rng.sample([7, 42, 305, 9999, 12345, 80], 3)))
+    else:
+        name = rng.choice(["power", "raise_to", "pow_rec"])
+        b = rng.choice([2, 3, 5])
+        return _py_task(
+            f"Stop {name}",
+            f"{name}(b, e) should return b to the power e for whole numbers e ≥ 0. It recurses forever. Fix it.",
+            f"def {name}(b, e):\n    return b * {name}(b, e - 1)\n",
+            f"def {name}(b, e):\n    if e == 0:\n        return 1\n    return b * {name}(b, e - 1)\n",
+            "".join(f"print({name}({b}, {e}))\n" for e in sorted(rng.sample(range(0, 7), 3))))
+    return _py_task(
+        f"Give {name} a base case",
+        f"{name}({sig}) should return {about}. It recurses forever. Fix it.",
+        f"def {name}(n):\n    return {body}\n",
+        f"def {name}(n):\n    if n <= 0:\n        return {base}\n    return {body}\n",
+        "".join(f"print({name}({v}))\n" for v in calls))
+
+
+def _tpl_indexing(rng: random.Random) -> Dict[str, Any]:
+    kind = rng.choice(["neighbor", "differences", "pairs"])
+    if kind == "neighbor":
+        name = rng.choice(["has_right", "right_filled", "next_is_set"])
+        rows = [[rng.choice([None, rng.randint(1, 9)]) for _ in range(rng.randint(3, 4))] for _ in range(2)]
+        probes = [(r, c) for r in range(2) for c in range(len(rows[r]))]
+        tests = f"g = {rows!r}\n" + "".join(f"print({name}(g, {r}, {c}))\n" for r, c in rng.sample(probes, 4))
+        tests += f"print({name}(g, 0, {len(rows[0]) - 1}))\n"
+        return _py_task(
+            f"Check the right-hand cell safely ({name})",
+            f"{name}(grid, r, c) should return True when the cell to the right of grid[r][c] exists and is not None, "
+            "and False on the last column. It crashes on the last column. Fix it.",
+            f"def {name}(grid, r, c):\n    return grid[r][c + 1] is not None\n",
+            f"def {name}(grid, r, c):\n    if c + 1 >= len(grid[r]):\n        return False\n    return grid[r][c + 1] is not None\n",
+            tests)
+    if kind == "differences":
+        name = rng.choice(["steps", "gaps", "differences"])
+        xs = [rng.randint(0, 30) for _ in range(rng.randint(3, 6))]
+        return _py_task(
+            f"Gaps between neighbours ({name})",
+            f"{name}(xs) should return the list of xs[i+1] - xs[i] for each pair of neighbours. It raises IndexError. Fix it.",
+            f"def {name}(xs):\n    out = []\n    for i in range(len(xs)):\n        out.append(xs[i + 1] - xs[i])\n    return out\n",
+            f"def {name}(xs):\n    out = []\n    for i in range(len(xs) - 1):\n        out.append(xs[i + 1] - xs[i])\n    return out\n",
+            f"print({name}({xs!r}))\nprint({name}([5]))\n")
+    name = rng.choice(["last_items", "row_ends", "final_values"])
+    grid = [[rng.randint(1, 9) for _ in range(rng.randint(1, 4))] for _ in range(rng.randint(2, 4))]
+    return _py_task(
+        f"Take the last item of every row ({name})",
+        f"{name}(grid) should return a list with the last number of each row. It raises IndexError. Fix it.",
+        f"def {name}(grid):\n    return [row[len(row)] for row in grid]\n",
+        f"def {name}(grid):\n    return [row[len(row) - 1] for row in grid]\n",
+        f"print({name}({grid!r}))\n")
+
+
+def _tpl_mutability(rng: random.Random) -> Dict[str, Any]:
+    kind = rng.choice(["list", "dict", "set"])
+    vals = rng.sample(["red", "blue", "kiwi", "fig", "oak", "elm", "cat", "owl"], 3)
+    if kind == "list":
+        name = rng.choice(["add_item", "collect", "push_value"])
+        bad = f"def {name}(item, bag=[]):\n    bag.append(item)\n    return bag\n"
+        good = f"def {name}(item, bag=None):\n    if bag is None:\n        bag = []\n    bag.append(item)\n    return bag\n"
+        tests = f"print({name}({vals[0]!r}))\nprint({name}({vals[1]!r}))\nprint({name}({vals[2]!r}, ['x']))\n"
+        what = "a new list holding just item"
+    elif kind == "dict":
+        name = rng.choice(["tally", "count_it", "bump"])
+        bad = f"def {name}(word, counts={{}}):\n    counts[word] = counts.get(word, 0) + 1\n    return counts\n"
+        good = (f"def {name}(word, counts=None):\n    if counts is None:\n        counts = {{}}\n"
+                f"    counts[word] = counts.get(word, 0) + 1\n    return counts\n")
+        tests = f"print({name}({vals[0]!r}))\nprint({name}({vals[1]!r}))\nprint({name}({vals[0]!r}, {{{vals[0]!r}: 4}}))\n"
+        what = "a fresh dictionary counting just that word"
+    else:
+        name = rng.choice(["remember", "seen_with", "tag"])
+        bad = f"def {name}(x, seen=set()):\n    seen.add(x)\n    return sorted(seen)\n"
+        good = f"def {name}(x, seen=None):\n    if seen is None:\n        seen = set()\n    seen.add(x)\n    return sorted(seen)\n"
+        tests = f"print({name}({vals[0]!r}))\nprint({name}({vals[1]!r}))\n"
+        what = "a sorted list holding just x"
+    return _py_task(
+        f"Stop {name} sharing its default",
+        f"{name}(...) should return {what} each time it is called without the second argument. "
+        "Calls currently share one default object. Fix it.", bad, good, tests)
+
+
+def _py_task(title: str, prompt: str, starter: str, solution: str, tests: str) -> Dict[str, Any]:
+    return {"title": title, "prompt": prompt, "starter_code": starter, "solution": solution.rstrip("\n"), "tests": tests}
+
+
+_PY_TEMPLATES = {"py_recursion": _tpl_recursion, "py_indexing": _tpl_indexing, "py_mutability": _tpl_mutability}
+
+
+def python_from_template(topic_id: str, rng: Optional[random.Random] = None) -> Optional[Dict[str, Any]]:
+    """A fresh exercise for a Python topic, with its expected output computed by running the solution in the
+    sandbox. None if the reference solution does not run cleanly (the caller then uses a fixed exercise)."""
+    from backend.sandbox import run_student_code
+
+    make = _PY_TEMPLATES.get(topic_id)
+    if make is None:
+        return None
+    task = make(rng or random.Random())
+    run = run_student_code(f"{task['solution']}\n\n{task['tests']}")
+    if not run.get("success"):
+        return None
+    task["expected"] = (run.get("stdout") or "").strip()
+    return task
+
+
 def generate(topic_id: str, weakest_bug: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """``(public problem, private answer key)`` for a topic. Raises KeyError for an unknown topic."""
     topic = TOPIC_BY_ID[topic_id]
@@ -190,7 +316,8 @@ def generate(topic_id: str, weakest_bug: Optional[str] = None) -> Tuple[Dict[str
     elif topic_id == "math_calculus":
         public, key = _calculus_problem()
     else:
-        task = random.choice(_PY_TASKS[topic_id])
+        # Mostly fresh template exercises; the hand-written ones stay in the mix and are the fallback.
+        task = (python_from_template(topic_id) if random.random() < 0.75 else None) or random.choice(_PY_TASKS[topic_id])
         public = {"title": task["title"], "prompt": task["prompt"], "starter_code": task["starter_code"],
                   "hints": ["Run through the smallest input by hand first."]}
         key = {"grader": "python", "tests": task["tests"], "expected": task["expected"], "solution": task["solution"]}
@@ -306,17 +433,24 @@ def _grade_antiderivative(key: Dict[str, Any], answer: str) -> Dict[str, Any]:
 def _grade_python(key: Dict[str, Any], answer: str) -> Dict[str, Any]:
     from backend.sandbox import run_student_code
 
+    from backend import python_diagnosis
+
     concept = TOPIC_CONCEPT.get(key.get("topic_id", ""), None)
     run = run_student_code(f"{answer}\n\n{key['tests']}")
     produced = (run.get("stdout") or "").strip()
     if run.get("success") and produced == key["expected"]:
         return {"correct": True, "feedback": "Correct: your code passed every test.", "concept": concept}
+    # Name the misconception from what the run actually did (exception, line, output), not from a guess.
+    found = python_diagnosis.diagnose(answer, run, key["expected"], hint_concept=concept)
+    extra = {"detected_bug": found["concept"], "diagnosis": found} if found else {}
     if not run.get("success"):
-        return {"correct": False, "concept": concept,
-                "feedback": f"Your code stopped with {run.get('error_type')}: {run.get('error_message')}",
+        return {"correct": False, "concept": concept, **extra,
+                "feedback": f"Your code stopped with {run.get('error_type')}: {run.get('error_message')}"
+                            + (f" {found['title']}." if found else ""),
                 "details": produced}
-    return {"correct": False, "concept": concept,
-            "feedback": "Your code runs, but one of the hidden tests printed something different.",
+    return {"correct": False, "concept": concept, **extra,
+            "feedback": "Your code runs, but one of the hidden tests printed something different."
+                        + (f" {found['evidence']}" if found else ""),
             "details": f"Your output:\n{produced}"}
 
 

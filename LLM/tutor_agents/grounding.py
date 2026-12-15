@@ -548,6 +548,14 @@ def _ground(question: str, subject: str) -> Grounding:
                     f"Running the learner's code raised {run.get('error_type')} at line {run.get('line')}: "
                     f"{run.get('error_message')}. Output before the error: {(run.get('stdout') or '').strip()!r}."
                 )
+                try:   # name the misconception from the run itself (backend is optional for this package)
+                    from backend import python_diagnosis
+                    found = python_diagnosis.diagnose(code, run)
+                except Exception:  # noqa: BLE001
+                    found = None
+                if found:
+                    g.misconception_id = found["concept"]
+                    g.facts.append(f"What the run shows: {found['title']}. {found['evidence']}")
             return g
 
     # --- arithmetic claim "12 * 7 = 82"

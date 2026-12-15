@@ -217,6 +217,46 @@ Whenever a problem is generated, it enforces:
 2. $\text{target\_bug\_answer} \notin \text{other\_bugs}$ (No two bugs produce colliding answers).
 3. Exact fraction arithmetic verification (Zero hallucination).
 
+### 🎲 When one answer fits two rules: posterior and probing (`backend/diagnosis.py`)
+Generated practice problems avoid collisions, but a learner's own question may not: $1/2 + 1/3 = 2/6$ fits both
+M2 and M3. So the tutor does not name one rule from one answer. It keeps a **posterior** (a probability for every
+rule, plus "correct" and "other") and updates it with Bayes' rule after each answer. To choose the next question it
+scores candidate problems by **expected information gain**, the drop in uncertainty the answer should bring, and
+asks the one that best separates the likely rules (after "2/6" it asks something like $1/2 + 2/4$, where M2 gives
+$3/8$ and M3 gives $3/4$).
+- `GET /api/diagnosis/posterior` gives the learner's posterior; `/api/diagnose` replies include it and every
+  candidate rule; `GET /api/problems/next?strategy=probe` picks the most informative question.
+- The answer model's numbers (an 80% rule-follow rate, 10% slips) are stated assumptions, not fitted values.
+
+**Confusion-matrix evaluation** (`LLM/eval/confusion/run_confusion.py`, results in `results.json`): 150 simulated
+learners per rule, each following their rule 85% of the time.
+
+| Classifier | Addition | Division |
+|---|---|---|
+| Old: first rule matching the first answer | 79.6% | 85.7% |
+| Posterior after 3 random questions | 96.2% | 97.3% |
+| Posterior after 3 information-gain questions | **97.4%** | 97.2% |
+
+The old method's main confusion was M3 learners labelled M2 (35 of 150), the overlap above. These are simulated
+learners, so they show the classifier can separate the rules, not how real students behave.
+
+### 🐍 Python: diagnosis from the run, and practice templates
+- `backend/python_diagnosis.py` names the Python misconception from what running the code actually did (the
+  exception, its line, the output against the expected output) plus the code's shape: a `RecursionError` with no
+  `if ... return` before the self-call is a missing base case, wrong output with a list default is a shared mutable
+  default, and so on. Practice grading and the tutor's verified facts both use it.
+- Python practice now comes mostly from **templates** (`practice_lab.python_from_template`): names, numbers and
+  shapes change each time. The expected output is computed by running the reference solution in the sandbox, so it
+  is never typed by hand; tests check that the solution passes and the starter code shows the target mistake.
+
+### 📋 Pre/post study with transfer items (`backend/study.py`)
+`POST /api/study/test {"phase": "pre"|"post"}` gives 6 fresh items: 4 like the practice, plus 2 **transfer** items
+(a word problem, and a subtraction with unlike denominators). Answers are graded on the server with no feedback
+during the test, and each wrong answer is labelled with its buggy rule. `GET /api/study/me` shows a learner's pre
+and post scores; `GET /api/study/report` (admin) gives the mean change with a 95% interval and Hake's normalised
+gain. No study has been run yet, so there are **no results to report**; the report states that it has no control
+group and that small groups give wide intervals.
+
 ---
 
 ## 🧠 Training Data Loop
