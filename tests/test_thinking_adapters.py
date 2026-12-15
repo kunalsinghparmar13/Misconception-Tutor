@@ -17,6 +17,21 @@ def test_reviews_go_to_the_solver_adapter_unless_told_otherwise(monkeypatch):
     assert humex.review_adapter() is None
 
 
+def test_gemma_gets_enable_thinking_only_when_asked(monkeypatch):
+    monkeypatch.delenv("LLM_THINKING", raising=False)
+    assert B.template_kwargs("gemma") == {}
+    assert B.template_kwargs("gemma", False) == {}
+    assert B.template_kwargs("gemma", True) == {"enable_thinking": True}
+    assert B.template_kwargs("qwen", False) == {"enable_thinking": False}
+
+
+def test_gemma_thought_channel_is_stripped():
+    assert B.strip_thinking("<|channel>thought\nlet me add 2 and 2<channel|>The answer is 4.") == "The answer is 4."
+    assert B.strip_thinking("<|channel>thought\nstill going") == ""
+    assert B.strip_thinking("<think>hmm</think>Qwen answer") == "Qwen answer"
+    assert B.strip_thinking("plain reply") == "plain reply"
+
+
 class _FakePeft:
     """Records which adapter is active and whether the LoRA is switched off during generation."""
 

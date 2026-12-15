@@ -55,7 +55,7 @@ def test_thinking_is_off_for_serving_unless_asked(monkeypatch):
     assert b.template_kwargs("qwen") == {"enable_thinking": False}
     monkeypatch.setenv("LLM_THINKING", "1")
     assert b.template_kwargs("qwen") == {"enable_thinking": True}
-    assert b.template_kwargs("gemma") == {}   # Gemma's template has no thinking switch
+    assert b.template_kwargs("gemma") == {}   # LLM_THINKING never turns Gemma's thinking on
 
 
 @pytest.mark.parametrize("raw, spoken", [
@@ -120,4 +120,4 @@ def test_thinking_can_be_switched_per_request(monkeypatch):
     assert b.template_kwargs("qwen", True) == {"enable_thinking": True}
     monkeypatch.setenv("LLM_THINKING", "1")
     assert b.template_kwargs("qwen", False) == {"enable_thinking": False}
-    assert b.template_kwargs("gemma", True) == {}
+    assert b.template_kwargs("gemma", True) == {"enable_thinking": True}   # only an explicit request does
