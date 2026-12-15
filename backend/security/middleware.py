@@ -111,7 +111,10 @@ def apply_security_headers(response: Response) -> Response:
     # Its results are a preview; grading always runs on the server.
     csp_directives = [
         "default-src 'self'",
-        f"script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' {PYODIDE_CDN}",
+        # No 'unsafe-inline': every page script is a file and buttons use data-* attributes, so an injected
+        # <script> or onclick= attribute cannot run.
+        f"script-src 'self' 'wasm-unsafe-eval' {PYODIDE_CDN}",
+        "worker-src 'self'",  # only ex/pytrace-worker.js; it is sent code and returns output, never auth state
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com data:",
         "img-src 'self' data: blob: https:",

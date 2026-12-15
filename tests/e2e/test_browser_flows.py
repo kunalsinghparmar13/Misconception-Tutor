@@ -168,3 +168,44 @@ def test_library_fits_on_a_phone(browser, server):
     overflow = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert overflow <= 1
     context.close()
+
+
+def test_pages_run_under_the_real_csp_without_inline_script(browser, server):
+    """No bypass_csp: every page script must load from a file, and buttons must work without inline onclick."""
+    context = browser.new_context(viewport={"width": 1366, "height": 900}, reduced_motion="reduce")
+    context.add_init_script(
+        "window.__cspViolations=[];document.addEventListener('securitypolicyviolation',"
+        "e=>window.__cspViolations.push(e.violatedDirective+' '+e.blockedURI))"
+    )
+    pg = context.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.route(lambda url: not url.startswith(server), lambda route: route.abort())
+    pg.goto(server + "/login", wait_until="load")
+    assert pg.evaluate("window.__cspViolations") == []
+    errors.clear()  # with Supabase unconfigured (tests) the sign-in form has no auth client; CSP is what we check here
+    pg.goto(server + "/", wait_until="load")
+    pg.wait_for_selector("#composer-input")
+    assert pg.evaluate("window.__cspViolations") == []
+    csp = pg.evaluate("fetch('/').then(r => r.headers.get('content-security-policy'))")
+    assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
+
+    # Starter prompt button: switches subject and fills the composer (was onclick="setSubject(..); stagePrompt(..)").
+    pg.locator("[data-set-subject='math'][data-stage]").first.click()
+    assert "middle term" in pg.input_value("#composer-input")
+    assert pg.get_attribute(".subject[data-subject='math']", "aria-pressed") == "true"
+    pg.locator(".subject[data-subject='python']").click()
+    assert pg.get_attribute(".subject[data-subject='python']", "aria-pressed") == "true"
+
+    # An injected inline script must be blocked by the policy.
+    pg.evaluate("""() => { const s = document.createElement('script'); s.textContent = 'window.__pwned = 1';
+                           document.body.append(s); }""")
+    assert pg.evaluate("window.__pwned") is None
+    for _ in range(40):  # the violation event is dispatched asynchronously
+        violations = pg.evaluate("window.__cspViolations")
+        if violations:
+            break
+        pg.wait_for_timeout(50)
+    assert violations and all(v.startswith("script-src") for v in violations), violations  # only our injected one
+    assert not errors, errors
+    context.close()
