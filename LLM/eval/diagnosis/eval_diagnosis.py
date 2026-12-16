@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 import requests
+from langsmith import traceable
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parents[1]))
@@ -83,6 +84,7 @@ def retrieval_report() -> None:
     print(f"  chance@10 {100 * 10 / len(lib):5.1f}%")
 
 
+@traceable(run_type="llm", name="ask_model")
 def ask(model: str, prompt: str) -> str:
     url_k, tok_k, extra = SERVERS[model]
     body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": 200, "temperature": 0, **extra}
@@ -111,21 +113,10 @@ def model_report(model: str, n: int) -> None:
         key = f"{c['qid']}:{c['gold']}"
         if key in done:
             continue
-        base = None if model in RAG_ONLY else ask(
-            model, learner_message(c) + "\n\nIn at most 15 words, name the misconception that most likely "
-            "caused this wrong answer. Reply with the name only.")
-        named = lib.search(base, 1) if base else []
-        top = lib.search(query(c), 10)
-        options = "\n".join(f"{i + 1}. {m.name}" for i, m in enumerate(top))
-        rag = ask(model, learner_message(c) + "\n\nWhich of these known misconceptions most likely caused this wrong "
-                  f"answer?\n{options}\n\nReply with the number only, or 0 if none fits.")
-        m = re.search(r"\d+", rag or "")
-        pick = top[int(m[0]) - 1].id if m and 0 < int(m[0]) <= len(top) else None
-        rec = {"key": key, "gold": c["gold"], "no_rag_text": base, "no_rag": named[0].id if named else None,
-               "rag_text": rag, "rag": pick, "retrieved": [x.id for x in top]}
+        rec = diagnose_case(model, c, lib, key)
         with out.open("a") as f:
             f.write(json.dumps(rec) + "\n")
-        print(f"  {key:16} no-RAG {'+' if rec['no_rag'] == c['gold'] else '.'}  RAG {'+' if pick == c['gold'] else '.'}",
+        print(f"  {key:16} no-RAG {'+' if rec['no_rag'] == c['gold'] else '.'}  RAG {'+' if rec['rag'] == c['gold'] else '.'}",
               flush=True)
     recs = [json.loads(line) for line in out.read_text().splitlines()]
     k = len(recs)
@@ -136,6 +127,37 @@ def model_report(model: str, n: int) -> None:
         print(f"  model, no RAG              {acc(lambda r: r['no_rag'] == r['gold'])}")
     print(f"  model + RAG (picks of 10)  {acc(lambda r: r['rag'] == r['gold'])}")
     print(f"  labelled one was in the 10 {acc(lambda r: r['gold'] in r['retrieved'])}")
+
+
+@traceable(run_type="retriever", name="search_misconceptions")
+def search(lib, text: str, k: int) -> list:
+    return lib.search(text, k)
+
+
+def _case_outcome(outputs: dict) -> dict:
+    """What the LangSmith trace shows for one case: where it failed, not only whether it did."""
+    rec = outputs.get("output", outputs)
+    in_top = rec["gold"] in rec["retrieved"]
+    right = rec["rag"] == rec["gold"]
+    miss = "correct" if right else ("model_picked_wrong" if in_top else "search_missed")
+    return {**rec, "correct": right, "gold_in_top10": in_top, "failure": miss}
+
+
+@traceable(run_type="chain", name="diagnosis_case", process_outputs=_case_outcome)
+def diagnose_case(model: str, c: dict, lib, key: str) -> dict:
+    """One held-out wrong answer. Traced (when LANGSMITH_TRACING=true) with its search and model steps."""
+    base = None if model in RAG_ONLY else ask(
+        model, learner_message(c) + "\n\nIn at most 15 words, name the misconception that most likely "
+        "caused this wrong answer. Reply with the name only.")
+    named = search(lib, base, 1) if base else []
+    top = search(lib, query(c), 10)
+    options = "\n".join(f"{i + 1}. {m.name}" for i, m in enumerate(top))
+    rag = ask(model, learner_message(c) + "\n\nWhich of these known misconceptions most likely caused this wrong "
+              f"answer?\n{options}\n\nReply with the number only, or 0 if none fits.")
+    m = re.search(r"\d+", rag or "")
+    pick = top[int(m[0]) - 1].id if m and 0 < int(m[0]) <= len(top) else None
+    return {"key": key, "gold": c["gold"], "no_rag_text": base, "no_rag": named[0].id if named else None,
+            "rag_text": rag, "rag": pick, "retrieved": [x.id for x in top]}
 
 
 if __name__ == "__main__":

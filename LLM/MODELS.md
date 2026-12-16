@@ -229,6 +229,12 @@ Paired on the same cases (exact sign test on the cases where only one arm was ri
 So the live route (gemma-v2 + thinking) is kept: it is the best measured, though not proven better than base.
 The bigger limit is retrieval: the right misconception is among the 10 shown only 54% of the time.
 
+**Tracing (LangSmith).** `eval_diagnosis.py` traces each case (`diagnosis_case`) with its search and model steps
+when run with `LANGSMITH_TRACING=true` and a `LANGSMITH_API_KEY` in `.env`. Each case's output has a `failure` field:
+`search_missed` (the labelled misconception was not among the 10 shown), `model_picked_wrong`, or `correct`, so
+retrieval and model errors can be told apart. Tracing is for local evaluation only: the app switches it off in
+production (`backend/security/tracing_guard.py`), so learners' questions are never sent to LangSmith.
+
 ## Not proven yet (open work)
 
 1. **Diagnosis accuracy** is now measured (above), but only on Eedi maths questions, and 29% (the live route) is

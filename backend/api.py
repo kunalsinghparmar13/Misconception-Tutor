@@ -9,6 +9,8 @@ IIT Bombay Techfest (Perceptron Hackathon 2026)
 
 from __future__ import annotations
 
+# First import on purpose: in production it switches LangSmith tracing off before the tutor graph loads.
+import backend.security.tracing_guard  # noqa: F401
 import csv
 import io
 import json
