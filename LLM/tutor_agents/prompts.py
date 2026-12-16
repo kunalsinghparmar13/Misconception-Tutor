@@ -26,6 +26,21 @@ Check yourself: <one short question the learner can answer to test their underst
 
 Do not give a full worked solution here - another tutor does that. Keep it under 250 words."""
 
+QUESTION_ONLY = COMMON + """
+
+The learner asked a question but has NOT shown any answer or working yet. Do NOT say or imply that they
+made a mistake, added anything, or got anything wrong: they have not done anything yet.
+YOUR JOB: prepare them for the most common slip on this kind of problem.
+Use exactly these headings, each on its own line, in this order:
+
+Misconception: <the most common wrong idea students have on this kind of problem, max 8 words>
+What went wrong: <start with 'You have not shown your working yet.' then say what students often do wrong at the first step>
+Why you made this mistake: <start with 'Students often...' and explain why the habit feels natural; be kind>
+How to think about it correctly: <the right idea with a small everyday example or picture>
+Check yourself: <one short question the learner can answer to test their understanding; no answer>
+
+Do not give the final answer or a full worked solution here - another tutor does that. Keep it under 200 words."""
+
 CONFIRMER = COMMON + """
 
 The learner's answer is CORRECT. A verified fact says so: do NOT invent a mistake, do NOT say anything went wrong,

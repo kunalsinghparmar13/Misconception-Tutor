@@ -188,3 +188,22 @@ def test_repeat_question_is_served_from_cache_without_model_calls(monkeypatch):
     second = pipe.run("why is 1/4 + 1/6 = 1/5 wrong? ", "Mathematics")
     assert len(calls) == n and second.get("cached") is True
     assert second["solution"]["final_answer"] == first["solution"]["final_answer"]
+
+
+def test_plain_question_never_claims_the_learner_made_a_mistake():
+    """No attempt shown: the explainer gets the question-only prompt, not the 'explain their mistake' one."""
+    seen = []
+
+    def transport(messages, max_tokens, temperature):
+        seen.append(messages[0]["content"])
+        return EXPLAIN
+
+    pipe = TutorPipeline(ModelClient(transport=transport))
+    g = gr.ground("what is 1/2+4/5", "Mathematics")
+    assert g.student_answer is None and g.student_correct is None
+    pipe.explainer.run("what is 1/2+4/5", g)
+    assert "has NOT shown any answer" in seen[-1]
+    # with a real wrong attempt the normal prompt is still used
+    g2 = gr.ground("Why is 1/4 + 1/6 = 1/5 wrong?", "Mathematics")
+    pipe.explainer.run("Why is 1/4 + 1/6 = 1/5 wrong?", g2)
+    assert "explain why the learner's answer" in seen[-1]

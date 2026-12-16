@@ -155,7 +155,10 @@ class ExplainerAgent(Agent):
         # Correct is correct: when the exact tools prove the learner right, never ask the model what went wrong
         # (the "explain the mistake" prompt makes it invent one).
         confirming = grounding.student_correct is True
-        system = prompts.CONFIRMER if confirming else prompts.EXPLAINER
+        # A plain question with no attempt has nothing to diagnose: don't let the model invent a mistake.
+        no_attempt = (not confirming and grounding.student_correct is None and not grounding.student_answer
+                      and not grounding.is_code and not grounding.candidates)
+        system = prompts.CONFIRMER if confirming else (prompts.QUESTION_ONLY if no_attempt else prompts.EXPLAINER)
         user = f"Learner's message:\n{question}\n"
         if grounding.facts_block():
             user += f"\n{grounding.facts_block()}\n"
