@@ -1145,6 +1145,6 @@
 
 .t-gate { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 6px; }
 .t-gate-input { flex: 1 1 180px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: 600 15px 'JetBrains Mono', monospace; background: transparent; color: inherit; }
-.t-gate-btn { padding: 10px 16px; border: 0; border-radius: 8px; background: #ff7424; color: #13231e; font: 700 14px Archivo, sans-serif; cursor: pointer; }
-.t-gate-btn:disabled { opacity: .6; cursor: progress; }
+.t-gate .t-gate-btn { padding: 10px 16px; border: 0; border-radius: 8px; background: #ff7424 !important; color: #13231e !important; min-width: 130px; font: 700 14px Archivo, sans-serif; cursor: pointer; }
+.t-gate .t-gate-btn:disabled { opacity: .6; cursor: progress; }
 .t-gate-note { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }

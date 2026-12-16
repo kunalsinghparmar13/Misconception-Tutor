@@ -333,7 +333,7 @@
     const input = el('input', 't-gate-input');
     input.type = 'text';
     input.autocomplete = 'off';
-    input.placeholder = 'Type your answer, like 5/12';
+    input.placeholder = 'Type your answer here';
     input.setAttribute('aria-label', 'Your answer');
     const button = el('button', 't-gate-btn', 'Check my answer');
     button.type = 'submit';
