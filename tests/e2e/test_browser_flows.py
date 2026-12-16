@@ -210,3 +210,27 @@ def test_pages_run_under_the_real_csp_without_inline_script(browser, server):
     assert violations and all(v.startswith("script-src") for v in violations), violations  # only our injected one
     assert not errors, errors
     context.close()
+
+
+def test_answer_gate_hides_the_solution_until_the_learner_types_it(page):
+    from tests.test_tutor_api import PRACTICE_MATH, SOLVE_MATH, make_pipeline
+    from tutor_agents import set_pipeline
+
+    set_pipeline(make_pipeline(SOLVE_MATH, PRACTICE_MATH))
+    try:
+        page.fill("#composer-input", "Why is 1/4 + 1/6 = 1/5 wrong?")
+        page.press("#composer-input", "Enter")
+        page.wait_for_selector(".t-gate-input", timeout=20000)
+        body = page.inner_text("main")
+        assert page.query_selector(".t-final-value") is None
+        assert "5/12" not in body.split("Practice for you")[0]
+        page.fill(".t-gate-input", "1/5")
+        page.click(".t-gate-btn")
+        page.wait_for_function("document.querySelector('.t-gate-note').textContent.length > 0")
+        assert "look back" in page.inner_text(".t-gate-note").lower()
+        page.fill(".t-gate-input", "5/12")
+        page.click(".t-gate-btn")
+        page.wait_for_selector(".t-final-value", timeout=10000)
+        assert page.inner_text(".t-final-value") == "5/12"
+    finally:
+        set_pipeline(None)

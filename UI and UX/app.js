@@ -324,7 +324,51 @@
     setChip('explainer', 'Done', 'done');
   }
 
+  // The answer gate: the server keeps the solution until the learner types the right answer.
+  function renderGate(data) {
+    const body = freshBody('solver');
+    body.appendChild(el('p', 't-muted',
+      'Read the explanation first. Then type what you think the answer is. The full working opens when you get it right.'));
+    const form = el('form', 't-gate');
+    const input = el('input', 't-gate-input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.placeholder = 'Type your answer, like 5/12';
+    input.setAttribute('aria-label', 'Your answer');
+    const button = el('button', 't-gate-btn', 'Check my answer');
+    button.type = 'submit';
+    form.appendChild(input);
+    form.appendChild(button);
+    const note = el('p', 't-gate-note');
+    note.setAttribute('role', 'status');
+    body.appendChild(form);
+    body.appendChild(note);
+    setChip('solver', 'Your turn', 'warn');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const answer = input.value.trim();
+      if (!answer) { note.textContent = 'Type your answer first.'; return; }
+      button.disabled = true;
+      try {
+        const res = await apiFetch('/api/tutor/attempt', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gate_id: data.gate_id, answer }),
+        });
+        const out = await res.json();
+        if (!res.ok) { note.textContent = out.error || 'Something went wrong. Try again.'; return; }
+        if (out.correct && out.solution) { renderSolution(out.solution); return; }
+        note.textContent = out.message || 'Not quite. Try again.';
+        input.select();
+      } catch (err) {
+        note.textContent = 'Could not reach the tutor. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   function renderSolution(data) {
+    if (data && data.gated) { renderGate(data); return; }
     const body = freshBody('solver');
     if (data.kind === 'code') {
       if (data.code) body.appendChild(codeBlock(data.code));

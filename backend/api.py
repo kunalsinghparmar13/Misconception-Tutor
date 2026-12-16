@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional, Tuple
 from flask_compress import Compress
 from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session, stream_with_context
 
-from backend import answer_keys, auth, cloud_sync, diagnosis, explain_back, study, backend_code, gamification, practice_lab, training_store, indic_tutor
+from backend import answer_gate, answer_keys, auth, cloud_sync, diagnosis, explain_back, study, backend_code, gamification, practice_lab, training_store, indic_tutor
 from backend.llm_engine import llm_engine, llm_only
 from backend.security.guard import prompt_guard
 from backend.security.sanitizer import (
@@ -1025,6 +1025,7 @@ def llm_answer():
             result = indic_tutor.localize_tutor_response(result, lang)
 
         result["practice_set"] = _public_practice_set(result.get("practice_set"))
+        result = answer_gate.gate_result(result, answer_gate.issue_for_learner(learner_id))
         return jsonify(result)
     except Exception:
         app.logger.exception("llm_answer failed")
@@ -1037,6 +1038,36 @@ def llm_answer():
 def tutor_agents_sync():
     """Run the four agents and return one JSON document (see /api/tutor/stream for live progress)."""
     return llm_answer()
+
+
+@app.post("/api/tutor/attempt")
+def tutor_gate_attempt():
+    """The learner types the answer. A correct one releases the solution; a wrong one earns a nudge."""
+    data = request.get_json(silent=True) or {}
+    learner_id = _current_learner_id()
+    gate_id = sanitize_input_text(str(data.get("gate_id", "")), max_length=80)
+    typed = str(data.get("answer", "")).strip()[:200]
+    if not typed:
+        return jsonify({"error": "Type your answer first."}), 400
+    conn = backend_code.get_connection()
+    key = answer_keys.fetch(conn, gate_id, learner_id, kind="tutor_gate") if gate_id else None
+    if not key:
+        conn.close()
+        return jsonify({"error": "This question has expired. Ask it again."}), 404
+    verdict = answer_gate.check(key["expected"], typed, key.get("answer_kind", ""))
+    if verdict is None:
+        conn.close()
+        return jsonify({"correct": False, "unreadable": True,
+                        "message": "I could not read that as an answer. Type a number or fraction, like 5/12."})
+    with conn:
+        answer_keys.record_attempt(conn, gate_id, verdict)
+    conn.close()
+    if verdict:
+        return jsonify({"correct": True, "solution": key["solution"],
+                        "message": "Yes, that is it. Here is the full working."})
+    wrong = key["attempts"] + 1
+    return jsonify({"correct": False, "attempts": wrong,
+                    "message": answer_gate.hint(key.get("expression", ""), wrong)})
 
 
 @app.post("/api/tutor/stream")
@@ -1060,6 +1091,7 @@ def tutor_agents_stream():
     session_id = backend_code.new_session_id()
 
     def generate():
+        gate = answer_gate.StreamGate(answer_gate.issue_for_learner(learner_id))
         try:
             for event in llm_engine.stream_agents(
                 prepared["subject"], prepared["question"], prepared["mode"], learner_id,
@@ -1078,12 +1110,15 @@ def tutor_agents_stream():
                     # Keep approved answers to continue fine-tuning the model on learners' questions.
                     result["training_example_id"] = training_store.save_example(
                         user_id, prepared["subject"], prepared["question"], result)
+                    result = gate.result(result)  # after the training copy: that table is server-only
                     result["session_id"] = backend_code.save_tutor_session(
                         learner_id=learner_id, question=prepared["question"], subject=prepared["subject"],
                         misconception=result.get("misconception"), result=result, session_id=session_id,
                         auth_token=token,
                     )
                     event["result"] = {**result, "practice_set": _public_practice_set(result.get("practice_set"))}
+                if event.get("event") != "complete":
+                    event = gate.event(event)
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         except Exception:
             app.logger.exception("tutor stream failed")
